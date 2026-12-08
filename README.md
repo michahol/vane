@@ -58,3 +58,6 @@ Only about 144 KV writes a day are used, well inside the free tier.
 
 ## Projects, not wandering
 When Vane decides to build he now runs a visible project: he walks to the lot, surveys it, sketches plans, phones his contractor, wills the building up, then holds a ribbon cutting where the pedestrians gather, there are fireworks and applause, and he gives a speech naming the new building. His current ambition (shown under the status line) biases what he chooses to build, and finishing one triggers the next. The "self" ambition makes him go looking for clues about who he was instead.
+
+## Less walking, more doing
+Default walking speed is up and nearly every activity now happens within a short hop (often on the spot). Props are only picked from the nearest couple of pieces of street furniture, and only if they are close by. No more cross-town treks between scenes.
