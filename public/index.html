@@ -659,17 +659,32 @@ function startJazz(){
 }
 function pickVoice(){
   try{
-    const vs=speechSynthesis.getVoices(),en=vs.filter(v=>/^en[-_]US/i.test(v.lang));
-    voice=en.find(v=>/Daniel|Alex|Aaron|Fred|Guy|David|Mark|Evan|Reed|Rocko|Eddy|Google US English/i.test(v.name))||en[0]||vs.find(v=>/^en/i.test(v.lang))||null;
+    const vs=speechSynthesis.getVoices(),en=vs.filter(v=>/^en[-_](US|GB|AU|CA)/i.test(v.lang)||/^en$/i.test(v.lang));
+    /* rank: natural/neural male voices first, older/gravelly-sounding names, US before others, female names last */
+    const score=v=>{const n=v.name;let sc=0;
+      if(/Natural|Neural|Online|Premium|Enhanced/i.test(n))sc+=40;
+      if(/Guy|Davis|Christopher|Eric|Roger|Steffan|Tony|Brian|Andrew|Ryan|Aaron|Evan|Nathan|Tom|Alex|Fred|Daniel|David|Mark|James|Lee|Reed|Rocko|Eddy|Grandpa|Bruce|Ralph/i.test(n))sc+=30;
+      if(/Samantha|Zira|Aria|Jenny|Michelle|Ava|Allison|Susan|Karen|Moira|Victoria|Joanna|Salli|Kendra|Female|Siri/i.test(n))sc-=60;
+      if(/^en[-_]US/i.test(v.lang))sc+=15;
+      if(/Google/i.test(n))sc-=10;
+      if(v.localService===false&&/Google/i.test(n)===false)sc+=3;
+      return sc;};
+    voice=en.slice().sort((x,y)=>score(y)-score(x))[0]||vs.find(v=>/^en/i.test(v.lang))||null;
   }catch(e){}
 }
 if('speechSynthesis' in window){pickVoice();speechSynthesis.onvoiceschanged=pickVoice;}
+/* older New York cadence: contractions, drawn-out pauses, gruff low pitch but not so low it turns robotic */
+function nyify(t){
+  return t.replace(/\bgoing to\b/gi,'gonna').replace(/\bwant to\b/gi,'wanna').replace(/\byou\b/g,'ya').replace(/\bYou\b/g,'Ya')
+    .replace(/\.\.\./g,', ... ').replace(/([.!?])\s+/g,'$1  ').replace(/\bIt's\b/g,"It's, ").replace(/\bHey\b/g,'Hey,');
+}
 function speak(text){
-  V.speakT=Math.max(1.4,text.length*.07);
+  V.speakT=Math.max(1.6,text.length*.085);
   if(!voiceOn||!('speechSynthesis' in window))return;
   try{
     speechSynthesis.cancel();
-    const u=new SpeechSynthesisUtterance(text);if(voice)u.voice=voice;u.lang='en-US';u.rate=1.12;u.pitch=.78;u.volume=1;
+    const u=new SpeechSynthesisUtterance(nyify(text));if(voice)u.voice=voice;u.lang=voice?voice.lang:'en-US';
+    u.rate=.9+Math.random()*.06;u.pitch=.86+Math.random()*.08;u.volume=1;
     speechSynthesis.speak(u);
   }catch(e){}
 }
