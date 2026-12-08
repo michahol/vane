@@ -51,3 +51,7 @@ Vane no longer just wanders. A step-runner plays ~48 activities (reading the pap
     npx wrangler login
     npx wrangler deploy
 Or connect the GitHub repo in Cloudflare: Workers & Pages > Create > Import a repository (deploy command `npx wrangler deploy`).
+
+## He lives while you are away
+`public/life.js` is Vane's offline life: moods, a current ambition (raise three towers, build a theatre and club, put up a statue, remember who he was...), thoughts, flashes of memory, and buildings he decides to put up or tear down. The Worker runs it hourly (cron trigger in `wrangler.jsonc`) and catches it up on any request, so with the KV namespace attached the city really changes while nobody is watching, for everyone. Open **His mind** (or just come back after a while) to see his mood, what he wants, and what he did. Without KV it catches up inside your own browser from the last time you were there.
+Only about 144 KV writes a day are used, well inside the free tier.

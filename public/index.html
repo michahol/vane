@@ -84,6 +84,7 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--amber);outline-
 </style>
 <div id="sheet" aria-live="polite"></div>
 <nav id="dock" aria-label="Controls">
+  <button data-sheet="mind" aria-pressed="false">His mind</button>
   <button data-sheet="offer" aria-pressed="false">Offer</button>
   <button data-sheet="summon" aria-pressed="false">Summon</button>
   <button data-sheet="diary" aria-pressed="false">Diary</button>
@@ -123,6 +124,7 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--amber);outline-
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/MaskPass.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/ShaderPass.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/UnrealBloomPass.js"></script>
+<script src="life.js"></script>
 <script>
 (function(){
 'use strict';
@@ -143,7 +145,8 @@ const easeOutBack=t=>{const c=1.70158;return 1+(c+1)*Math.pow(t-1,3)+c*Math.pow(
 
 /* ---------- saved memory (per browser) ---------- */
 const KEY='vane-midnight-city-v1';
-let SAVE={name:'',visits:0,prefs:{},counts:{},built:[],diary:[],strangers:[],genes:{},sig:{},base:{},q:{},words:{},lex:{},people:{},exp:0,fix:.3,secret:null,recalled:0,guesses:0,known:false,lastInd:null,laps:0};
+let SAVE={name:'',visits:0,prefs:{},counts:{},built:[],diary:[],strangers:[],genes:{},sig:{},base:{},q:{},words:{},lex:{},people:{},exp:0,fix:.3,secret:null,recalled:0,guesses:0,known:false,lastInd:null,laps:0,life:null,lastSeen:0};
+const PREV_SEEN=(()=>{try{const r=JSON.parse(localStorage.getItem(KEY)||'{}');return r.lastSeen||0;}catch(e){return 0;}})();
 try{const r=localStorage.getItem(KEY);if(r)SAVE=Object.assign(SAVE,JSON.parse(r));}catch(e){}
 function save(){try{localStorage.setItem(KEY,JSON.stringify(SAVE));}catch(e){}pushMemory();}
 
@@ -159,7 +162,7 @@ async function api(path,body,ms){
 }
 function pushMemory(){
   if(!SHARED)return;clearTimeout(pushT);
-  pushT=setTimeout(()=>{api('/api/world',{action:'sync',prefs:SAVE.prefs,counts:SAVE.counts,mind:{genes:SAVE.genes,sig:SAVE.sig,base:SAVE.base,q:SAVE.q,words:SAVE.words,lex:SAVE.lex,exp:SAVE.exp},diary:pendingDiary.splice(0,6)});},4000);
+  pushT=setTimeout(()=>{api('/api/world',{action:'sync',fix:SAVE.fix,prefs:SAVE.prefs,counts:SAVE.counts,mind:{genes:SAVE.genes,sig:SAVE.sig,base:SAVE.base,q:SAVE.q,words:SAVE.words,lex:SAVE.lex,exp:SAVE.exp},diary:pendingDiary.splice(0,6)});},4000);
 }
 
 /* ---------- renderer, scene, post ---------- */
@@ -1521,6 +1524,21 @@ function tastesHtml(){
   return '<p class="hint">'+bits.join('<br>')+'</p>';
 }
 function talkHtml(){return true?'<form class="talk" id="talkForm"><input id="talkIn" maxlength="160" placeholder="Say something to Vane" aria-label="Say something to Vane"><button>Send</button></form>':'';}
+function ago(ts){const m=Math.max(0,Math.round((Date.now()-ts)/60000));if(m<2)return 'just now';if(m<90)return m+' min ago';const h=Math.round(m/60);if(h<36)return h+' hr ago';return Math.round(h/24)+' days ago';}
+function mindHtml(){
+  const L=SAVE.life;if(!L)return '<h2>His mind</h2><p class="hint">He is still waking up.</p>';
+  const a=L.ambition,pr=Math.round(((a&&a.progress)||0)*100),fx=Math.round((SAVE.fix||0)*100);
+  const lg=(L.log||[]).filter(e=>PREV_SEEN&&e.ts>PREV_SEEN&&Date.now()-PREV_SEEN>6e5);
+  const showAway=lg.length>0,list=(showAway?lg:(L.log||[])).slice(0,14);
+  const st=L.stats||{};
+  return '<h2>His mind</h2>'
+   +'<p class="hint">Mood: <b>'+esc(L.mood)+'</b>. Fixation on who he was: '+fx+'%.</p>'
+   +'<p style="margin:6px 0">&ldquo;'+esc(L.thought||'')+'&rdquo;</p>'
+   +(a?'<p class="hint" style="margin-top:10px">What he wants to achieve</p><p style="margin:2px 0 6px"><b>'+esc(a.text)+'</b></p><div style="height:8px;border-radius:5px;background:#1a2060;overflow:hidden"><div style="height:100%;width:'+pr+'%;background:#ffb84a"></div></div>':'')
+   +'<p class="hint" style="margin-top:10px">Lifetime: '+(st.builds||0)+' buildings, '+(st.goals||0)+' ambitions achieved, '+(st.flashes||0)+' flashes of memory.</p>'
+   +'<h2 style="margin-top:12px">'+(showAway?'While you were away':'Lately')+'</h2><ul class="diary">'
+   +list.map(e=>'<li><time>'+esc(ago(e.ts))+'</time>'+esc(e.t)+'</li>').join('')+'</ul>';
+}
 function renderSheet(){
   const m=sheetMode;if(!m){sheetEl.classList.remove('open');return;}
   let h='';
@@ -1529,6 +1547,8 @@ function renderSheet(){
   }else if(m==='summon'){
     const full=strangers.length>=4;
     h='<h2>Summon a stranger</h2><p class="hint">'+(full?'The avenues are full. Four strangers is the limit.':'Adds a new character to the city. Vane notices them and they change what he wants.')+'</p><div class="chips">'+Object.keys(KINDS).map(k=>'<button data-stranger="'+k+'"'+(full?' disabled':'')+'>'+KINDS[k].label+'</button>').join('')+'</div>';
+  }else if(m==='mind'){
+    h=mindHtml();
   }else if(m==='diary'){
     h='<h2>His diary</h2>'+tastesHtml()+'<p class="hint">Newest first. Saved in this browser.</p><ul class="diary">'+(SAVE.diary.length?SAVE.diary.map(d=>'<li><time>'+esc(d.t)+'</time>'+esc(d.text)+(d.code?'<div class="code">'+esc(d.code)+'</div>':'')+'</li>').join(''):'<li>Nothing written yet.</li>')+'</ul>';
   }
@@ -1702,16 +1722,20 @@ addEventListener('resize',resize);resize();
 function syncBuilt(list){
   let sl=0;
   list.forEach(b=>{
-    if(b.lot>=0){const l=LOTS[b.lot];if(l&&!l.built&&LOTMAKE[b.type])addLotBuild(b.type,l,true,b.gene,b.name);}
+    if(b.lot>=0){const l=LOTS[b.lot];if(l&&l.built&&l.built.type!==b.type&&LOTMAKE[b.type]){try{scene.remove(l.built.group);const i=live.indexOf(l.built.group);if(i>=0)live.splice(i,1);}catch(e){}l.built=null;}
+      if(l&&!l.built&&LOTMAKE[b.type])addLotBuild(b.type,l,true,b.gene,b.name);}
     else if(b.type==='airship'){if(!airship)addAirship();}
     else if(b.type==='searchlights')sl++;
   });
   while(lights.length<sl)addSearchlight(lights.length);
   SAVE.built=list.slice();
 }
+let lifeSeeded=false;
 function mergeWorld(W){
   if(!W)return;
   syncBuilt(W.built||[]);
+  if(W.life){SAVE.life=W.life;if(!lifeSeeded){lifeSeeded=true;if(typeof W.life.fix==='number')SAVE.fix=W.life.fix;}}
+  if(sheetMode==='mind')renderSheet();
   SAVE.prefs=Object.assign({},W.prefs||{});SAVE.counts=Object.assign({},W.counts||{});
   if(W.mind){['genes','sig','base','q','words','lex'].forEach(k=>{if(W.mind[k])SAVE[k]=W.mind[k];});if(W.mind.exp)SAVE.exp=Math.max(SAVE.exp||0,W.mind.exp);}
   const map=new Map();
@@ -1725,6 +1749,17 @@ async function loadWorld(){
   if(!w||!w.ok)return;
   SHARED=true;mergeWorld(w.world);
 }
+/* when there is no shared storage, he still lives on while you are away: catch his life up from the last time you were here */
+function localCatchUp(){
+  if(!window.VaneLife)return;
+  const now=Date.now();
+  if(!SAVE.life){SAVE.life=VaneLife.fresh(PREV_SEEN||now);}
+  const st={built:SAVE.built,prefs:SAVE.prefs,mind:{genes:SAVE.genes},life:SAVE.life};
+  VaneLife.advance(st,now);SAVE.built=st.built;SAVE.life=st.life;SAVE.fix=SAVE.life.fix;
+  syncBuilt(SAVE.built);
+}
+setInterval(()=>{SAVE.lastSeen=Date.now();if(!SHARED&&SAVE.life)SAVE.life.lastTick=Date.now();try{localStorage.setItem(KEY,JSON.stringify(SAVE));}catch(e){}},20000);
+addEventListener('pagehide',()=>{SAVE.lastSeen=Date.now();if(!SHARED&&SAVE.life)SAVE.life.lastTick=Date.now();try{localStorage.setItem(KEY,JSON.stringify(SAVE));}catch(e){}});
 SAVE.strangers.forEach(k=>spawnStranger(k,true));
 if(SAVE.name)$('#nm').value=SAVE.name;
 const enter=$('#enter');
@@ -1732,7 +1767,7 @@ requestAnimationFrame(frame);
 (async()=>{
   const t0=performance.now();
   await loadWorld();
-  if(!SHARED)syncBuilt(SAVE.built);
+  if(!SHARED){syncBuilt(SAVE.built);localCatchUp();}
   await new Promise(r=>setTimeout(r,Math.max(0,1300-(performance.now()-t0))));
   gstatus.textContent=SHARED?'Awake. Shared memory on':'Awake';
   enter.disabled=false;
@@ -1757,6 +1792,15 @@ async function begin(){
     if(away>864e5)line='Where ya been, '+who+'? Visit '+visits+'. The skyline got taller without ya.';
     else if(fav&&Math.random()<.5)line+=' Still got that '+OFFERS[fav[0]].label.toLowerCase()+' ya gave me.';
     else if(V.last&&Math.random()<.5)line+=' Ya missed the '+WBY[V.last].label.replace(/^an? /,'')+'.';
+  }
+  const awayMs=PREV_SEEN?Date.now()-PREV_SEEN:0,L2=SAVE.life,fresh=L2?(L2.log||[]).filter(e=>e.ts>PREV_SEEN):[];
+  if(awayMs>6e5&&fresh.length){
+    const bd=fresh.find(e=>e.k==='build'),gl=fresh.find(e=>e.k==='goal');
+    line=gl?'While you were gone I achieved something. '+gl.t.replace(/^Achieved his ambition: /,'I '):bd?'While you were gone, I was busy. '+bd.t:'You were gone a while, '+who+'. I kept myself occupied.';
+    say(line,7600);
+    sheetMode='mind';document.querySelectorAll('#dock button[data-sheet]').forEach(x=>x.setAttribute('aria-pressed',String(x.dataset.sheet==='mind')));renderSheet();
+    note(who+' returned after '+ago(PREV_SEEN).replace(' ago','')+'. He had '+fresh.length+' things to report.');
+    return;
   }
   note(visits>1?who+' returned (visit '+visits+').':'First visit from '+who+'.');
   say(line,5600);

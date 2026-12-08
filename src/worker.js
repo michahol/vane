@@ -1,16 +1,24 @@
+import VaneLife from '../public/life.js';
 // GET/POST /api/world — the shared city: builds, diary and everything Vane has learned, stored in Workers KV. No AI service involved.
 const WANTS = ['tower', 'park', 'club', 'theatre', 'statue', 'airship', 'fireworks', 'searchlights'];
 const CAP = { airship: 1, searchlights: 4 };
 const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
 const str = (v, n) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f]/g, ' ').slice(0, n) : '');
 
-const blank = () => ({ built: [], diary: [], prefs: {}, counts: {}, mind: null, visitors: {} });
+const blank = () => ({ built: [], diary: [], prefs: {}, counts: {}, mind: null, visitors: {}, life: null });
 async function load(env) {
   const raw = await env.VANE_KV.get('world');
   return raw ? Object.assign(blank(), JSON.parse(raw)) : blank();
 }
 const save = (env, w) => env.VANE_KV.put('world', JSON.stringify(w));
-const pub = (w) => ({ built: w.built, diary: w.diary, prefs: w.prefs, counts: w.counts, mind: w.mind });
+const pub = (w) => ({ built: w.built, diary: w.diary, prefs: w.prefs, counts: w.counts, mind: w.mind, life: w.life, now: Date.now() });
+// Vane keeps living while nobody is watching: catch his life up to now (cron hourly, and lazily on any request).
+async function live(env, w, force) {
+  const now = Date.now();
+  if (!w.life) { w.life = VaneLife.fresh(now); VaneLife.advance(w, now); await save(env, w); }
+  if (force || now - w.life.lastTick > 10 * 60 * 1000) { VaneLife.advance(w, now); await save(env, w); }
+  return w;
+}
 const n01 = (v, lo, hi) => (typeof v === 'number' && isFinite(v) ? Math.max(lo, Math.min(hi, v)) : 0);
 const TYPES = ['tower', 'park', 'club', 'theatre', 'statue'];
 function cleanGene(g) {
@@ -50,7 +58,7 @@ async function allow(env, ip) {
 
 async function onRequestGet({ env }) {
   if (!env.VANE_KV) return json({ ok: false, error: 'no-kv' }, 503);
-  const w = await load(env);
+  const w = await live(env, await load(env));
   return json({ ok: true, world: pub(w) });
 }
 
@@ -59,7 +67,7 @@ async function onRequestPost({ request, env }) {
   let b;
   try { b = await request.json(); } catch { return json({ ok: false }, 400); }
   if (!(await allow(env, request.headers.get('cf-connecting-ip') || 'unknown'))) return json({ ok: false, error: 'rate' }, 429);
-  const w = await load(env);
+  const w = await live(env, await load(env));
 
   if (b.action === 'claim') {
     const type = b.type, lot = parseInt(b.lot, 10);
@@ -81,6 +89,7 @@ async function onRequestPost({ request, env }) {
       if (b.counts && Number.isInteger(b.counts[k])) counts[k] = Math.max(0, Math.min(999, b.counts[k]));
     });
     w.prefs = prefs; w.counts = counts;
+    if (w.life && typeof b.fix === 'number') w.life.fix = n01(b.fix, 0, 1);
     const mind = cleanMind(b.mind); if (mind) w.mind = mind;
     (Array.isArray(b.diary) ? b.diary : []).slice(0, 6).forEach((e) => {
       const id = str(e && e.id, 24);
@@ -113,6 +122,10 @@ async function onRequestPost({ request, env }) {
 
 
 export default {
+  async scheduled(event, env, ctx) {
+    if (!env.VANE_KV) return;
+    ctx.waitUntil((async () => { await live(env, await load(env), true); })());
+  },
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.pathname === '/api/world') {

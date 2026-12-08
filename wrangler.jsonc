@@ -6,7 +6,8 @@
     "directory": "./public",
     "binding": "ASSETS",
     "run_worker_first": ["/api/*"]
-  }
+  },
+  "triggers": { "crons": ["0 * * * *"] }
   // OPTIONAL shared world. Run: npx wrangler kv namespace create VANE_KV
   // then add:  "kv_namespaces": [{ "binding": "VANE_KV", "id": "<id>" }]
   // Without it the game saves per-browser in localStorage.
