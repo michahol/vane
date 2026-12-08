@@ -61,3 +61,6 @@ When Vane decides to build he now runs a visible project: he walks to the lot, s
 
 ## Less walking, more doing
 Default walking speed is up and nearly every activity now happens within a short hop (often on the spot). Props are only picked from the nearest couple of pieces of street furniture, and only if they are close by. No more cross-town treks between scenes.
+
+## Cars
+36 cars are parked along the kerbs. Vane can drive one (across town, to a build site, donuts at an intersection, ramming a parked car), push it down the street, dent it, smash the windshield (alarm goes off), let a tyre down, spray-paint it, spray it gold, write a parking ticket, flip it over (and later right it again), dance or sit on it, lean on the horn, and clean up damage he did earlier. Damage and moved cars are remembered in the browser. Far-away building sites are reached by car when one is nearby.

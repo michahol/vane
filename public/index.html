@@ -1202,6 +1202,7 @@ const pedNear=()=>peds.slice().sort((a,b)=>Math.hypot(a.pos.x-V.pos.x,a.pos.z-V.
 function resolveTarget(t){
   if(t.furn){const f=t.furn;return{sx:f.x,sz:f.sz,fin:t.seat?{x:f.seat.x,z:f.seat.z,face:f.sface}:{x:f.ax,z:f.az,face:f.face}};}
   if(t.lot){const l=t.lot;return t.back?{sx:l.cx,sz:l.cz+15,fin:{x:l.cx,z:l.cz+11.3,face:Math.PI}}:{sx:l.cx,sz:l.cz-15,fin:{x:l.cx,z:l.cz-11.3,face:0}};}
+  if(t.car){const c=t.car,st=carStand(c);return{sx:c.axis==='x'?c.x:c.line,sz:c.axis==='x'?c.line:c.z,fin:st};}
   if(t.win){const bxs=BX.filter(b=>Math.abs(b-V.pos.x)<48),sjs=S.filter(z=>Math.abs(z-V.pos.z)<48),bx=(bxs.length?pick(bxs):pick(BX))+rand(-5,5),sj=sjs.length?pick(sjs):pick(S),side=Math.random()<.5?1:-1;return{sx:bx,sz:sj,fin:{x:bx,z:sj+side*5.2,face:side>0?0:Math.PI}};}
   if(t.pt)return{sx:t.pt.x,sz:t.pt.z};
   /* anywhere-on-the-street: usually right here, otherwise a short hop, never a cross-town trek */
@@ -1220,7 +1221,7 @@ const GO=(t,o)=>Object.assign({go:t},o||{});
 const ST=(pose,dur,line,o)=>Object.assign({pose,dur,line},o||{});
 const FXS=(fn,dur)=>({pose:null,dur:dur||.05,fx:fn});
 function runSteps(steps,label){V.q=steps.slice();V.state='act';V.label=label||'';setStatus(label||'');advance();}
-function endAct(){holdProp(null);V.pose=null;V.tickFn=null;V.speed=WALK;V.state='think';V.timer=rand(.5,1.4);}
+function endAct(){exitAnyCar();holdProp(null);V.pose=null;V.tickFn=null;V.speed=WALK;V.state='think';V.timer=rand(.5,1.4);}
 function advance(){
   const st=V.q.shift();V.age=0;
   if(!st){endAct();return;}
@@ -1396,6 +1397,164 @@ def('gen',46,'Doing something improvised',()=>{
   return steps;
 });
 const SEEKING=['ask_ped','trash_dig','brood','mail_check','hotdog_ask','news_read','mirror'];
+/* ---------- parked cars: things he can drive, shove, dent, smash, spray, flip, fix... ---------- */
+const PARK=[];
+const CARCOL=[0x0a0a18,0x5a1620,0x14206a,0x3a1a40,0x6a4a12,0x1d5a4a,0x7a7a8a,0x8a2a2a,0xe8dcc0,0x2a2a50];
+const PG={lo:new THREE.BoxGeometry(1.9,.7,4.4),cab:new THREE.BoxGeometry(1.6,.75,2.2),gl:new THREE.BoxGeometry(1.64,.5,2.0),sk:new THREE.BoxGeometry(1.7,.35,3.9),lt:new THREE.BoxGeometry(.34,.16,.08),hd:new THREE.SphereGeometry(.2,8,6),hr:new THREE.BoxGeometry(.34,.14,.3),bd:new THREE.BoxGeometry(.5,.55,.3),tk:new THREE.BoxGeometry(.5,.03,.3)};
+const PM_SK=new THREE.MeshStandardMaterial({color:0x05050c,roughness:.9}),PM_HL=new THREE.MeshBasicMaterial({color:0xfff0c0});
+const crackTex=canvasTex(256,128,(g,W,H)=>{g.fillStyle='#1b1d30';g.fillRect(0,0,W,H);g.strokeStyle='#d8e0ff';g.lineWidth=1.4;for(let i=0;i<14;i++){let x=W*.5+(Math.random()-.5)*50,y=H*.5+(Math.random()-.5)*30;g.beginPath();g.moveTo(x,y);const a=Math.random()*6.28;for(let k=0;k<6;k++){x+=Math.cos(a+(Math.random()-.5))*22;y+=Math.sin(a+(Math.random()-.5))*14;g.lineTo(x,y);}g.stroke();}});
+const parkYaw=(axis,side)=>axis==='x'?(side>0?Math.PI/2:-Math.PI/2):(side>0?Math.PI:0);
+function mkParked(i,col,axis,line,side,off){
+  const g=new THREE.Group(),tilt=new THREE.Group();g.add(tilt);
+  const body=new THREE.MeshStandardMaterial({color:col,roughness:.35,metalness:.5}),glass=new THREE.MeshStandardMaterial({color:0x0a0c30,roughness:.2,metalness:.7,emissive:0x151a66,transparent:true,opacity:.7});
+  const lo=new THREE.Mesh(PG.lo,body);lo.position.y=.6;tilt.add(lo);
+  const cab=new THREE.Mesh(PG.cab,body);cab.position.set(0,1.25,-.2);tilt.add(cab);
+  const gl=new THREE.Mesh(PG.gl,glass);gl.position.set(0,1.27,-.2);tilt.add(gl);
+  const sk=new THREE.Mesh(PG.sk,PM_SK);sk.position.y=.25;tilt.add(sk);
+  const tails=[];for(const sx of[-1,1]){const tl=new THREE.Mesh(PG.lt,new THREE.MeshBasicMaterial({color:0x501010}));tl.position.set(sx*.65,.75,-2.2);tilt.add(tl);tails.push(tl);const hl=new THREE.Mesh(PG.lt,PM_HL);hl.position.set(sx*.65,.75,2.2);tilt.add(hl);}
+  const drv=new THREE.Group();const hd=new THREE.Mesh(PG.hd,new THREE.MeshStandardMaterial({color:0xe8b698}));hd.position.set(-.4,1.55,.2);drv.add(hd);const hr=new THREE.Mesh(PG.hr,new THREE.MeshStandardMaterial({color:0xe8c060}));hr.position.set(-.4,1.72,.22);drv.add(hr);const bd=new THREE.Mesh(PG.bd,new THREE.MeshStandardMaterial({color:0x1c2fb4}));bd.position.set(-.4,1.1,.0);drv.add(bd);drv.visible=false;tilt.add(drv);
+  const c={i,g,tilt,lo,cab,glass,body,tails,drv,axis,line,side,x:0,z:0,yaw:0,dmg:{},alarm:0,hornT:0,busy:false,flipA:0};
+  if(axis==='x'){c.x=off;c.z=line+side*3.4;}else{c.x=line+side*3.4;c.z=off;}
+  c.yaw=parkYaw(axis,side);scene.add(g);PARK.push(c);return c;
+}
+function carPlace(c){c.g.position.set(c.x,0,c.z);c.g.rotation.y=c.yaw;}
+function carLook(c){
+  const d=c.dmg;c.cab.scale.set(d.dent?.95:1,d.dent?.82:1,d.dent?.92:1);c.lo.scale.y=d.dent?.9:1;
+  if(d.smash){c.glass.map=crackTex;c.glass.color.set(0x6a6e90);c.glass.opacity=.95;c.glass.needsUpdate=true;}else{c.glass.map=null;c.glass.color.set(0x0a0c30);c.glass.opacity=.7;c.glass.needsUpdate=true;}
+  if(d.col!==undefined)c.body.color.setHex(d.col);
+  if(d.tag&&!c.tagM){c.tagM=flat(2.0,.62,neonTex(d.tag,pick(['#ff4a8a','#4ad0ff','#ffe04a','#7aff6a']),256,96));c.tagM.position.set(.97,.9,0);c.tagM.rotation.y=Math.PI/2;c.tilt.add(c.tagM);}
+  if(!d.tag&&c.tagM){c.tilt.remove(c.tagM);c.tagM=null;}
+  if(d.ticket&&!c.tkM){c.tkM=new THREE.Mesh(PG.tk,new THREE.MeshBasicMaterial({color:0xf4efe0}));c.tkM.position.set(0,1.0,1.55);c.tkM.rotation.x=-.35;c.tilt.add(c.tkM);}
+  if(!d.ticket&&c.tkM){c.tilt.remove(c.tkM);c.tkM=null;}
+  const flat0=d.flat?.05:0;if(c.flipA<=0){c.tilt.rotation.z=flat0;c.tilt.position.y=d.flat?-.05:0;}
+}
+const carDirty=()=>{try{localStorage.setItem(KEY,JSON.stringify(SAVE));}catch(e){}};
+function carStore(c){(SAVE.cars||(SAVE.cars={}))[c.i]={d:c.dmg,x:c.x,z:c.z,yaw:c.yaw,axis:c.axis,line:c.line,side:c.side,fl:c.flipA>=1?1:0};carDirty();}
+{
+  const slots=[];
+  S.forEach(line=>BX.forEach(cb=>{[-7.5,-2.5,2.5,7.5].forEach(o=>[-1,1].forEach(side=>{slots.push(['x',line,side,cb+o]);slots.push(['z',line,side,cb+o]);}));}));
+  for(let i=slots.length-1;i>0;i--){const j=Math.floor(srand()*(i+1));[slots[i],slots[j]]=[slots[j],slots[i]];}
+  let made=0;for(let k=0;k<slots.length&&made<36;k++){
+    const s=slots[k];if(Math.abs(s[1])>80)continue;
+    const c=mkParked(made,CARCOL[Math.floor(srand()*CARCOL.length)],s[0],s[1],s[2],s[3]);
+    const sv=SAVE.cars&&SAVE.cars[made];if(sv){c.dmg=sv.d||{};c.x=sv.x;c.z=sv.z;c.yaw=sv.yaw;c.axis=sv.axis;c.line=sv.line;c.side=sv.side;if(sv.fl){c.flipA=1;c.tilt.rotation.z=Math.PI;c.tilt.position.y=1.7;}}
+    carPlace(c);carLook(c);made++;
+  }
+}
+/* tidy the moving traffic so it clears the parked row */
+const carDist=c=>Math.hypot(c.x-V.pos.x,c.z-V.pos.z);
+function carNear(n,f){const l=PARK.filter(c=>carDist(c)<58&&!c.busy&&(!f||f(c))).sort((a,b)=>carDist(a)-carDist(b));return l.length?pick(l.slice(0,n||3)):null;}
+const carStand=c=>c.axis==='x'?{x:c.x,z:c.line+c.side*5.6,face:c.side>0?Math.PI:0}:{x:c.line+c.side*5.6,z:c.z,face:c.side>0?-Math.PI/2:Math.PI/2};
+function curbNear(pt,self){
+  const hs=S.map(z=>({axis:'x',line:z,d:Math.abs(pt.z-z)})),vs=S.map(x=>({axis:'z',line:x,d:Math.abs(pt.x-x)}));
+  const r=hs.concat(vs).sort((a,b)=>a.d-b.d)[0],side=(r.axis==='x'?pt.z-r.line:pt.x-r.line)>=0?1:-1;
+  let along=clamp(r.axis==='x'?pt.x:pt.z,-92,92);
+  for(let k=0;k<6;k++){const x=r.axis==='x'?along:r.line+side*3.4,z=r.axis==='x'?r.line+side*3.4:along;if(!PARK.some(c=>Math.hypot(c.x-x,c.z-z)<4.8))return{x,z,axis:r.axis,line:r.line,side};along=clamp(along+(k%2?-1:1)*5*(k+1),-92,92);}
+  return{x:r.axis==='x'?along:r.line+side*3.4,z:r.axis==='x'?r.line+side*3.4:along,axis:r.axis,line:r.line,side};
+}
+/* effects */
+const carFx={
+  dent(c){c.dmg.dent=1;carLook(c);SFX.clang();burst(c.x,1.4,c.z,18,[0xffe0a0,0xffffff],3,.6);carStore(c);},
+  smash(c){c.dmg.smash=1;carLook(c);SFX.smash();burst(c.x,1.5,c.z,40,[0xcfe8ff,0xffffff],4,.9);c.alarm=10;carStore(c);},
+  flat(c){c.dmg.flat=1;carLook(c);SFX.hiss();carStore(c);},
+  tag(c,t){c.dmg.tag=t;carLook(c);SFX.hiss();carStore(c);},
+  ticket(c){c.dmg.ticket=1;carLook(c);carStore(c);},
+  paint(c,col){c.dmg.col=col;carLook(c);SFX.hiss();carStore(c);},
+  fix(c){c.dmg={};if(c.flipA>=1)c.flipA=-1;carLook(c);SFX.ting();carStore(c);},
+  alarm(c,t){c.alarm=t||9;},
+  flip(c){c.flipA=.001;c.alarm=12;SFX.clang();}
+};
+SFX.smash=function(){if(!AC)return;const t=AC.currentTime;for(let i=0;i<10;i++)hit(t+i*.03,.12,.25,2500+i*200,9000);tone(1900,t,.3,'triangle',.05,4000);};
+SFX.hiss=function(){if(!AC)return;hit(AC.currentTime,.9,.2,3500,9000);};
+SFX.screech=function(){if(!AC)return;const t=AC.currentTime;tone(900,t,.9,'sawtooth',.05,3000,null,1400);hit(t,.8,.12,2000,7000);};
+SFX.engine=function(){if(!AC)return;const t=AC.currentTime;tone(55,t,1.2,'sawtooth',.09,500,null,130);tone(110,t,1.2,'square',.03,600,null,220);};
+function carFrame(dt){
+  PARK.forEach(c=>{
+    if(c.slide){const s=c.slide;s.t+=dt;const k=Math.min(1,s.t/1.1),e=1-Math.pow(1-k,3);c.x=s.x0+s.dx*e;c.z=s.z0+s.dz*e;carPlace(c);if(k>=1){c.slide=null;carStore(c);}}
+    if(c.flipA>0&&c.flipA<1){c.flipA=Math.min(1,c.flipA+dt/1.1);const a=c.flipA;c.tilt.rotation.z=a*Math.PI;c.tilt.position.y=a*1.7+Math.sin(a*Math.PI)*1.8;if(a>=1){c.tilt.position.y=1.7;SFX.clang();carStore(c);}}
+    else if(c.flipA<0){c.flipA=Math.min(0,c.flipA+dt/1.1);const a=-c.flipA;c.tilt.rotation.z=a*Math.PI;c.tilt.position.y=a*1.7+Math.sin(a*Math.PI)*1.2;if(c.flipA>=0){c.flipA=0;carLook(c);carStore(c);}}
+    if(c.alarm>0){c.alarm-=dt;const on=Math.floor(c.alarm*4)%2===0;c.tails.forEach(t=>t.material.color.setHex(on?0xff2a2a:0x501010));c.hornT-=dt;if(c.hornT<=0){c.hornT=.8;if(camera.position.distanceTo(c.g.position)<70)SFX.horn();}if(c.alarm<=0)c.tails.forEach(t=>t.material.color.setHex(0x501010));}
+  });
+}
+/* driving */
+function enterCar(c){c.busy=true;c.drv.visible=true;V.m.visible=false;V.path=[];V.onArrive=null;V.pos.set(c.x,0,c.z);V.yaw=V.targetYaw=c.yaw;SFX.clang();SFX.engine();}
+function exitCar(c){const st=carStand(c);c.busy=false;c.drv.visible=false;V.m.visible=true;V.pos.set(st.x,0,st.z);V.yaw=V.targetYaw=st.face;V.pos.y=0;carStore(c);}
+function exitAnyCar(){PARK.forEach(c=>{if(c.drv.visible||c.busy){c.drv.visible=false;c.busy=false;}});V.m.visible=true;V.pos.y=0;}
+function parkSnap(c,tg){c.axis=tg.axis;c.line=tg.line;c.side=tg.side;c.x=tg.x;c.z=tg.z;c.yaw=parkYaw(tg.axis,tg.side);carPlace(c);}
+function steer(c,tx,tz,dt,spd){
+  const dx=tx-c.x,dz=tz-c.z,want=Math.atan2(dx,dz);let df=want-c.yaw;df=Math.atan2(Math.sin(df),Math.cos(df));
+  c.yaw+=df*Math.min(1,dt*3.6);const v=spd*Math.max(.35,Math.cos(Math.min(1.2,Math.abs(df))));
+  c.x+=Math.sin(c.yaw)*v*dt;c.z+=Math.cos(c.yaw)*v*dt;carPlace(c);V.pos.set(c.x,0,c.z);V.yaw=V.targetYaw=c.yaw;return Math.hypot(dx,dz);
+}
+function driveStep(c,o){
+  const st={path:null,t:0,phase:0,a:0,crash:false};
+  return{pose:'sit',dur:80,status:o.label||'Driving',fx(){
+    SFX.engine();const tgt=o.curb?o.curb():null;st.tgt=tgt;
+    if(o.ram){st.path=planPath(c.x,c.z,o.ram.x,o.ram.z);}
+    else if(o.donut){const ix=nearS(c.x),iz=nearS(c.z);st.path=planPath(c.x,c.z,ix,iz);st.ix=ix;st.iz=iz;}
+    else st.path=planPath(c.x,c.z,tgt.x,tgt.z);
+  },tick(dt){
+    st.t+=dt;
+    if(st.phase===0){
+      const p=st.path[0];if(!p){st.phase=o.donut?1:2;return false;}
+      const last=st.path.length===1,d=steer(c,p.x,p.z,dt,o.ram&&last?15:(last?8:13));
+      if(o.ram&&Math.hypot(o.ram.x-c.x,o.ram.z-c.z)<3.3){
+        carFx.dent(c);carFx.dent(o.ram);carFx.alarm(o.ram,10);SFX.screech();
+        o.ram.slide={t:0,x0:o.ram.x,z0:o.ram.z,dx:Math.sin(c.yaw)*1.8,dz:Math.cos(c.yaw)*1.8};
+        say(pick(['Oops. Insurance will understand. I think I am the insurance.','That was the other car\'s fault. It was parked.','Collision. Minor. Mostly theirs.']),4600);
+        st.phase=3;st.t=0;return false;
+      }
+      if(d<(last?1.4:4.2))st.path.shift();return false;
+    }
+    if(st.phase===1){ /* donuts */
+      st.a+=dt*1.7;const R=6.5,tx=st.ix+Math.cos(st.a)*R,tz=st.iz+Math.sin(st.a)*R;steer(c,tx,tz,dt,11);
+      if(Math.floor(st.t*2)%3===0&&Math.random()<.08)SFX.screech();
+      if(st.t>7){say(pick(['Still got it. Whatever it was.','I used to do this for sport. Or business.']),3800);st.path=planPath(c.x,c.z,o.curb().x,o.curb().z);st.tgt=o.curb();st.phase=2;}
+      return false;
+    }
+    if(st.phase===2){
+      const p=st.path[0];if(!p){parkSnap(c,st.tgt);return true;}
+      const last=st.path.length===1,d=steer(c,p.x,p.z,dt,last?6:13);
+      if(d<(last?1:4.2)){st.path.shift();}return false;
+    }
+    if(st.phase===3){ /* settle after a crash */
+      c.x-=Math.sin(c.yaw)*3*dt*Math.max(0,1-st.t);c.z-=Math.cos(c.yaw)*3*dt*Math.max(0,1-st.t);carPlace(c);V.pos.set(c.x,0,c.z);
+      if(st.t>1.4){const tg=curbNear({x:c.x,z:c.z});parkSnap(c,tg);return true;}return false;
+    }
+    return true;
+  }};
+}
+function carTrip(c,o){
+  return[GO({car:c}),ST('knock',1.6,pick(o.pre||['Mine now.','Nice car. Borrowing it. Indefinitely.','The keys? Oh, I never needed those.']),{fx:()=>{SFX.clang();}}),
+    {pose:'sit',dur:.9,fx:()=>enterCar(c),status:'Getting in'},driveStep(c,o),{pose:null,dur:.6,fx:()=>exitCar(c)}];
+}
+const randPoint=(min)=>{const l=[];S.forEach(x=>S.forEach(z=>{if(Math.hypot(x-V.pos.x,z-V.pos.z)>(min||50))l.push({x,z});}));return l.length?pick(l):{x:0,z:0};};
+/* a trip to a given point if it is far away and a car is nearby; returns [] otherwise */
+function tripTo(pt){
+  if(Math.hypot(pt.x-V.pos.x,pt.z-V.pos.z)<58)return[];
+  const c=carNear(2,x=>!x.dmg.flip&&x.flipA===0);if(!c)return[];
+  return carTrip(c,{label:'Driving to the site',curb:()=>curbNear(pt),pre:['Faster than walking. Borrowing this.','I am late for my own project.']});
+}
+/* the activities */
+def('car_look',1.2,'Inspecting a parked car',()=>{const c=carNear(3);if(!c)return null;return[GO({car:c}),ST('stare',4,pick(['Nineteen thirty-something. Fine lines. Terrible parking.','A good car. Somebody has taste. Not as much as me.','I had a car like this. Longer. And somebody else drove it.']),{fix:.02}),ST('tie',3,pick(['The reflection looks important. I approve.','Straight tie. Straight chrome.']))];});
+def('car_tyre',1,'Kicking the tyres',()=>{const c=carNear(3);if(!c)return null;return[GO({car:c}),ST('kick',3,pick(['Solid. I always kick the tyres. It is how one knows.','Firm. Respectable.']),{fx:()=>SFX.clang()}),ST('shrug',2.4,'I have no idea what I was checking for.')];});
+def('car_dent',1.1,'Denting a car with his fist',()=>{const c=carNear(3,x=>!x.dmg.dent&&!x.dmg.flip);if(!c)return null;return[GO({car:c}),ST('fist',3.2,pick(['This is a private space. I own the space. Probably.','Park somewhere else, whoever you are.']),{fx:()=>setTimeout(()=>carFx.dent(c),1200),fix:.03}),ST('wheeze',2.6,'Ow. My hand. Worth it.')];});
+def('car_smash',.9,'Smashing a windshield',()=>{const c=carNear(3,x=>!x.dmg.smash&&!x.dmg.flip);if(!c)return null;return[GO({car:c}),ST('throw',3,pick(['One small rock. One enormous statement.','Nobody parks in front of my future tower.']),{prop:'coin',fx:()=>setTimeout(()=>{carFx.smash(c);holdProp(null);},1300),fix:.04}),ST('shrug',3,pick(['Hm. That was louder than I planned.','The alarm is rather rude about it.']),{prop:null}),FXS(()=>{V.speed=7;},.1)];});
+def('car_flat',.9,'Letting the air out of a tyre',()=>{const c=carNear(3,x=>!x.dmg.flat&&!x.dmg.flip);if(!c)return null;return[GO({car:c}),ST('bend',4.5,pick(['Ssss. Down she goes.','A gentleman never lets a tyre get above itself.']),{fx:()=>setTimeout(()=>carFx.flat(c),1200)}),ST('laugh',2.6,'Childish. Wonderful.')];});
+def('car_tag',1,'Spray-painting a car',()=>{const c=carNear(3,x=>!x.dmg.tag&&!x.dmg.flip);if(!c)return null;const tg=pick(['VANE WAS HERE','WHO AM I?','MINE','BUY LOW','TYCOON','?','ASK ME ANYTHING']);return[GO({car:c}),ST('write',5,pick(['A signature. Larger than the last one.','Art. Do not call it vandalism, call it branding.']),{fx:()=>setTimeout(()=>carFx.tag(c,tg),2200),fix:.02}),ST('stare',3,'"'+tg+'." Hm. Bold. Bolder than my memory.')];});
+def('car_ticket',.9,'Writing a parking ticket',()=>{const c=carNear(3,x=>!x.dmg.ticket&&!x.dmg.flip);if(!c)return null;return[GO({car:c}),ST('write',4,pick(['One ticket. Fine: a hundred dollars and a lecture.','Parking violation. I decide what that means.']),{prop:'letter'}),ST('point',3,'Served. Pay at the window marked Vane.',{prop:null,fx:()=>carFx.ticket(c)})];});
+def('car_horn',.8,'Leaning on a car horn',()=>{const c=carNear(3);if(!c)return null;return[GO({car:c}),ST('hips',5,pick(['Wake up, the city!','Good horn. Warm tone.']),{fx:()=>{c.alarm=5;}})];});
+def('car_wash',.9,'Cleaning up a car',()=>{const c=carNear(3,x=>x.dmg.tag||x.dmg.ticket||x.dmg.dent||x.dmg.smash||x.dmg.flat);if(!c)return null;return[GO({car:c}),ST('write',6,pick(['Somebody vandalised this. Disgraceful. Probably me.','Good as new. Better. I have standards.']),{fx:()=>setTimeout(()=>carFx.fix(c),3500)}),ST('bow',2.6,'There. Respectable again.',{fix:-.02})];});
+def('car_paint',.8,'Respraying a car gold',()=>{const c=carNear(3,x=>x.dmg.col!==0xffc640&&!x.dmg.flip);if(!c)return null;return[GO({car:c}),ST('write',5,'Gold. Everything should be gold. It is a rule I just made.',{fx:()=>setTimeout(()=>carFx.paint(c,0xffc640),2500)}),ST('stare',3,'Magnificent. Now it is mine, in spirit.')];});
+def('car_shove',1,'Pushing a car down the street',()=>{const c=carNear(3,x=>!x.dmg.flip&&x.flipA===0);if(!c)return null;const dir=Math.random()<.5?1:-1;return[GO({car:c}),ST('lean',3.4,pick(['Move it! Some of us have places to be!','Out of my way, sir. Or madam. Car.']),{fx:()=>{const a=c.axis==='x'?[dir*4.5,0]:[0,dir*4.5];c.slide={t:0,x0:c.x,z0:c.z,dx:a[0],dz:a[1]};SFX.clang();}}),ST('wheeze',3,'That one was heavier than it looked.')];});
+def('car_flip',.55,'Flipping a car over',()=>{const c=carNear(3,x=>!x.dmg.flip&&x.flipA===0);if(!c)return null;return[GO({car:c}),ST('stretch',2.4,'I may be a little out of shape. We shall see.'),ST('rage',3.2,pick(['HUP!','I am a TYCOON!']),{fx:()=>{c.dmg.flip=1;carFx.flip(c);},fix:.04}),ST('laugh',3.4,pick(['I did not expect that to work.','Do not tell anyone. It was a very old car.']),{fx:()=>{}})];});
+def('car_unflip',()=>PARK.some(c=>c.flipA>=1&&carDist(c)<58)?4:0,'Righting a flipped car',()=>{const c=carNear(3,x=>x.flipA>=1);if(!c)return null;return[GO({car:c}),ST('bend',3.6,'Sorry. Sorry. Terribly sorry.',{fx:()=>setTimeout(()=>{c.dmg.flip=0;c.flipA=-1;},1500)}),ST('bow',2.6,'Better. Nobody saw that.')];});
+def('car_roof',.8,'Dancing on a car roof',()=>{const c=carNear(3,x=>!x.dmg.flip&&x.flipA===0);if(!c)return null;return[GO({car:c}),ST('hips',2.4,'This one will do.',{fx:()=>{V.pos.set(c.x,1.95,c.z);carFx.dent(c);}}),ST('dance',7,pick(['The best view on the block!','Vane, king of the roof.']),{fix:-.05}),ST('bow',1.8,'Thank you, thank you.',{fx:()=>{const st=carStand(c);V.pos.set(st.x,0,st.z);V.yaw=V.targetYaw=st.face;}})];});
+def('car_hood',.9,'Sitting on a car hood',()=>{const c=carNear(3,x=>!x.dmg.flip&&x.flipA===0);if(!c)return null;return[GO({car:c}),ST('sit',9,pick(['Best seat in the house.','A man and a hood and a long night.']),{prop:'cigar',fx:()=>{V.pos.y=.35;},fix:-.02}),ST('stretch',2.4,'Right. Where was I?',{prop:null,fx:()=>{V.pos.y=0;}})];});
+def('car_drive',2.6,'Taking a car for a drive',()=>{const c=carNear(3,x=>!x.dmg.flip&&x.flipA===0);if(!c)return null;const bl=LOTS.filter(l=>l.built);const dest=bl.length&&Math.random()<.4?{x:pick(bl).cx,z:pick(bl).cz-15}:randPoint(45);return carTrip(c,{label:'Driving across town',curb:()=>curbNear(dest)}).concat([ST('stretch',3,pick(['Smooth. Whoever owned it, thank you.','A little more of my city seen. Efficient.']))]);});
+def('car_donut',1.1,'Doing donuts at an intersection',()=>{const c=carNear(3,x=>!x.dmg.flip&&x.flipA===0);if(!c)return null;return carTrip(c,{label:'Doing donuts',donut:true,curb:()=>curbNear({x:nearS(V.pos.x)+rand(-6,6),z:nearS(V.pos.z)}),pre:['Watch this.','I did this in my twenties. I think.']}).concat([ST('laugh',3,'Whoo! Do not tell the board.')]);});
+def('car_ram',.9,'Ramming a parked car',()=>{const c=carNear(3,x=>!x.dmg.flip&&x.flipA===0);if(!c)return null;const v=PARK.filter(x=>x!==c&&!x.dmg.flip&&Math.hypot(x.x-c.x,x.z-c.z)<40&&Math.hypot(x.x-c.x,x.z-c.z)>10).sort(()=>Math.random()-.5)[0];if(!v)return null;return carTrip(c,{label:'Ramming a parked car',ram:v,curb:()=>curbNear({x:c.x,z:c.z}),pre:['That one parked in my spot. Prove it? No.','A business decision.']}).concat([ST('shrug',3,'I did warn it.')]);});
+def('car_ride_home',.9,'Taking a long way round',()=>{const c=carNear(3,x=>!x.dmg.flip&&x.flipA===0);if(!c)return null;const a=randPoint(40),b=randPoint(40);return carTrip(c,{label:'Cruising the avenues',curb:()=>curbNear(a)}).concat([ST('conduct',4,'The city looks better at thirty miles an hour.')]);});
 const pickActivity=()=>{
   const ctx={};const selfQuest=SAVE.life&&SAVE.life.ambition&&SAVE.life.ambition.id==='self';const pool=A.map(a=>({a,w:(typeof a.wt==='function'?a.wt(ctx):a.wt)*(V.hist.includes(a.id)?.1:1)*(selfQuest&&SEEKING.includes(a.id)?2.2:1)})).filter(x=>x.w>0);
   let r=Math.random()*pool.reduce((s,x)=>s+x.w,0);for(const x of pool){r-=x.w;if(r<=0)return x.a;}return pool[0].a;
@@ -1423,13 +1582,13 @@ function act(w){
     const lots=freeLots();lots.sort((a,b)=>Math.hypot(a.cx-V.pos.x,a.cz-V.pos.z)-Math.hypot(b.cx-V.pos.x,b.cz-V.pos.z));
     const lot=lots[Math.floor(Math.random()*Math.min(3,lots.length))];V.lot=lot;lot.reserved=true;
     const nm=V.design&&V.design.name?'"'+V.design.name+'"':w.label;
-    runSteps([
+    runSteps(tripTo({x:lot.cx,z:lot.cz-15}).concat([
       GO({lot},{status:'Walking to '+locName(lot.cx,lot.cz-15)+' to survey the site'}),
       ST('point',3.6,pick(['This is the spot. Good light, good bones.','Yes. Here. I can already see it.','The neighbours will hate it. Perfect.']),{status:'Surveying the site for '+w.label,face:0}),
       ST('write',4.2,pick(['Plans for '+nm+'. Drawn on the back of a napkin, as all great things are.','Foundations, frontage, a little extravagance. Done.']),{prop:'paper',status:'Drawing up plans'}),
       ST('phone',4,pick(['Get me the contractor. Yes, now. No, not tomorrow.','Break ground at dawn. I do not care what time that is.']),{prop:'phone',status:'Calling the contractor'}),
       {pose:null,dur:.05,fx(){V.q=[];holdProp(null);V.pose=null;V.tickFn=null;V.speed=WALK;startWill(w,lot);}}
-    ],'Project: '+w.label);
+    ]),'Project: '+w.label);
   }else{V.lot=null;startWill(w,null);}
 }
 function react(kind,p){
@@ -1737,9 +1896,10 @@ function frame(now){
   /* cars */
   cars.forEach(c=>{
     c.p+=c.dir*c.speed*dt;if(c.p>105)c.p=-105;if(c.p<-105)c.p=105;
-    if(c.axis==='x'){c.car.position.set(c.p,0,c.line+(c.dir>0?2.5:-2.5));c.car.rotation.y=c.dir>0?Math.PI/2:-Math.PI/2;}
-    else{c.car.position.set(c.line+(c.dir>0?-2.5:2.5),0,c.p);c.car.rotation.y=c.dir>0?0:Math.PI;}
+    if(c.axis==='x'){c.car.position.set(c.p,0,c.line+(c.dir>0?1.3:-1.3));c.car.rotation.y=c.dir>0?Math.PI/2:-Math.PI/2;}
+    else{c.car.position.set(c.line+(c.dir>0?-1.3:1.3),0,c.p);c.car.rotation.y=c.dir>0?0:Math.PI;}
   });
+  carFrame(dt);
   /* bursts */
   for(let i=bursts.length-1;i>=0;i--){
     const b=bursts[i];b.t+=dt;const pos=b.p.geometry.attributes.position;
