@@ -34,6 +34,7 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--amber);outline-
 .drv span{font-size:10px;letter-spacing:.16em;text-transform:uppercase;color:#aab3ff}
 .drv i{display:block;height:3px;background:#1b2290;border-radius:2px;overflow:hidden}
 .drv b{display:block;height:100%;width:50%;background:linear-gradient(90deg,#ff9a2e,#ffd37a);transition:width .6s}
+#agenda{font-size:11px;letter-spacing:.04em;color:#ffb84a;opacity:.9;margin-top:3px;max-width:78vw}
 #status{font-size:13px;letter-spacing:.04em;color:var(--paper);text-shadow:0 1px 6px #000}
 #hud .fix{display:flex;align-items:center;gap:8px}
 #hud .fix span{font-size:10px;letter-spacing:.16em;text-transform:uppercase;color:#ffb0b8}
@@ -54,6 +55,7 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--amber);outline-
   <div id="drives"></div>
   <div class="fix"><span>Fixation</span><i><b id="fixbar"></b></i><em id="fragc">0 flashes</em></div>
   <div id="status">Waking up</div>
+  <div id="agenda"></div>
 </header>
 
 <style>
@@ -570,11 +572,13 @@ const WBY=Object.fromEntries(WANTS.map(w=>[w.id,w]));
 const gumbel=()=>-Math.log(-Math.log(Math.random()+1e-9));
 const freeLots=()=>LOTS.filter(l=>!l.built);
 const ctxOf=()=>{let k=0;for(let i=1;i<5;i++)if(D[i]>D[k])k=i;return k;};
+const ambNeed=()=>{const a=SAVE.life&&SAVE.life.ambition;return a&&window.VaneLife&&VaneLife.needs?VaneLife.needs(a.id):null;};
+function ambBonus(id){const n=ambNeed();if(!n||!n[id])return 0;return SAVE.built.filter(b=>b.type===id).length<n[id]?1.1:0;}
 function wantScore(w,ctx){
   const exp=SAVE.exp||0,priorW=.5+1.1*Math.exp(-exp/40);
   let s=0;for(let k=0;k<5;k++)s+=D[k]*w.aff[k];
   const q=(SAVE.q[ctx]&&SAVE.q[ctx][w.id])||0;
-  return s*priorW+(SAVE.prefs[w.id]||0)+q+((SAVE.counts[w.id]||0)===0?.25:0)-(SAVE.counts[w.id]||0)*.18;
+  return s*priorW+ambBonus(w.id)+(SAVE.prefs[w.id]||0)+q+((SAVE.counts[w.id]||0)===0?.25:0)-(SAVE.counts[w.id]||0)*.18;
 }
 function feasible(w){if(w.lot)return freeLots().length>0;if(w.cap)return (SAVE.counts[w.id]||0)<w.cap;return true;}
 function feelWord(f){return f<.3?'flat':f<.7?'pleased':f<1.1?'delighted':'electric';}
@@ -1359,13 +1363,14 @@ def('gen',46,'Doing something improvised',()=>{
   if(Math.random()<.5)steps.push(ST('hips',2.2,pick(CLOSERS),{prop:null}));
   return steps;
 });
+const SEEKING=['ask_ped','trash_dig','brood','mail_check','hotdog_ask','news_read','mirror'];
 const pickActivity=()=>{
-  const ctx={};const pool=A.map(a=>({a,w:(typeof a.wt==='function'?a.wt(ctx):a.wt)*(V.hist.includes(a.id)?.1:1)})).filter(x=>x.w>0);
+  const ctx={};const selfQuest=SAVE.life&&SAVE.life.ambition&&SAVE.life.ambition.id==='self';const pool=A.map(a=>({a,w:(typeof a.wt==='function'?a.wt(ctx):a.wt)*(V.hist.includes(a.id)?.1:1)*(selfQuest&&SEEKING.includes(a.id)?2.2:1)})).filter(x=>x.w>0);
   let r=Math.random()*pool.reduce((s,x)=>s+x.w,0);for(const x of pool){r-=x.w;if(r<=0)return x.a;}return pool[0].a;
 };
 function chooseNext(){
   const due=(V.actCount||0)>=(V.nextBuildAt||4);
-  if(due&&WANTS.some(feasible)){V.actCount=0;V.nextBuildAt=3+Math.floor(Math.random()*4);decide();return;}
+  if(due&&WANTS.some(feasible)){V.actCount=0;V.nextBuildAt=ambNeed()?2+Math.floor(Math.random()*3):3+Math.floor(Math.random()*4);decide();return;}
   for(let k=0;k<10;k++){
     const a=pickActivity(),steps=a.build();
     if(steps&&steps.length){V.actCount=(V.actCount||0)+1;if(a.id!=='gen')V.hist.push(a.id);if(V.hist.length>10)V.hist.shift();if(Math.random()<.3)note(a.label+'.');runSteps(steps,a.label);return;}
@@ -1385,8 +1390,14 @@ function act(w){
   if(w.lot){
     const lots=freeLots();lots.sort((a,b)=>Math.hypot(a.cx-V.pos.x,a.cz-V.pos.z)-Math.hypot(b.cx-V.pos.x,b.cz-V.pos.z));
     const lot=lots[Math.floor(Math.random()*Math.min(3,lots.length))];V.lot=lot;lot.reserved=true;
-    setStatus('Walking to '+locName(lot.cx,lot.cz-15)+' to build '+w.label);
-    V.state='walk';V.goTo(lot.cx,lot.cz-15,()=>startWill(w,lot));
+    const nm=V.design&&V.design.name?'"'+V.design.name+'"':w.label;
+    runSteps([
+      GO({lot},{status:'Walking to '+locName(lot.cx,lot.cz-15)+' to survey the site'}),
+      ST('point',3.6,pick(['This is the spot. Good light, good bones.','Yes. Here. I can already see it.','The neighbours will hate it. Perfect.']),{status:'Surveying the site for '+w.label,face:0}),
+      ST('write',4.2,pick(['Plans for '+nm+'. Drawn on the back of a napkin, as all great things are.','Foundations, frontage, a little extravagance. Done.']),{prop:'paper',status:'Drawing up plans'}),
+      ST('phone',4,pick(['Get me the contractor. Yes, now. No, not tomorrow.','Break ground at dawn. I do not care what time that is.']),{prop:'phone',status:'Calling the contractor'}),
+      {pose:null,dur:.05,fx(){V.q=[];holdProp(null);V.pose=null;V.tickFn=null;V.speed=3.2;startWill(w,lot);}}
+    ],'Project: '+w.label);
   }else{V.lot=null;startWill(w,null);}
 }
 function react(kind,p){
@@ -1426,6 +1437,14 @@ function doComplete(){
   }
   SFX.stab();V.state='watch';V.timer=w.lot?(w.id==='tower'?6.2:3.4):3.2;setStatus('Watching '+w.label+' appear');
 }
+const SPEECH_BY={tower:['Ladies and gentlemen, I give you {n}. Taller than your doubts.','{n}. Look up. Keep looking up.'],park:['{n} is yours, New York. Do try not to litter.','A little green for a grey city. {n}.'],club:['The band is paid. The floor is waxed. {n} is open.','{n}. Midnight starts here.'],theatre:['{n}. May the curtains always rise on time.','Tonight the stage belongs to {n}. Applause, please.'],statue:['{n}. Yes, it looks like me. No, I will not explain.','Cut the ribbon. Unveil the likeness.'],airship:['She is called the Vane Meridian. Wave, everyone.'],searchlights:['Let the night search for whatever it likes.']};
+function ceremony(lot,type,name){
+  const cx=lot.cx,cz=lot.cz-14,n=name||'this';
+  peds.forEach((p,i)=>{p.freeze=false;p.holdT=0;p.pmode=null;p.goTo(cx+(i-3.5)*1.5,cz+rand(-1.5,2));p.wait=18;});
+  setTimeout(()=>{SFX.clap();burst(cx,3,cz,70,PARTY,6,1.8);},1000);
+  setTimeout(()=>{burst(cx-3,6,cz,50,GOLDS,7,2);burst(cx+3,7,cz,50,PARTY,7,2);SFX.ting();},2300);
+  setTimeout(()=>say((pick(SPEECH_BY[type]||SPEECH_BY.tower)).replace(/\{n\}/g,n),5200),2600);
+}
 function finishBuild(){
   const w=V.want;let f=0;for(let k=0;k<5;k++)f+=D[k]*w.aff[k];
   f+=rand(-.15,.3)+(bonus[w.id]||0);bonus[w.id]=0;
@@ -1446,8 +1465,9 @@ function finishBuild(){
   note('Willed '+w.label+(nm?' ("'+nm+'")':'')+' into the city'+where+'. Felt '+feelWord(f)+'.'+lean+(learned&&Math.random()<.75?" He's warming to "+learned+'.':''));
   if(Math.random()<.5){say(pick(['Familiar? ...No. Almost.','I\'ve built this before. Haven\'t I? No.','Nothin\'. Not even a flicker.']),3800);SAVE.fix=clamp(SAVE.fix-.04,0,1);if(Math.random()<.3)setTimeout(memoryFlash,3200);}else
   say(f>.8?'Magnificent. Lookit that. I did that.':f>.4?'Yeah. That\'ll do.':'Hm. Not quite what I pictured.',3600);
-  if(V.lot)V.lot.reserved=false;
+  if(V.lot){V.lot.reserved=false;ceremony(V.lot,w.id,nm);V.ceremonyT=1;}
   burst(V.pos.x,2,V.pos.z,60,GOLDS,6,1.6);SFX.ting();
+  try{if(window.VaneLife){const g=VaneLife.refresh({built:SAVE.built,life:SAVE.life},Date.now());if(g.length)setTimeout(()=>say('I did it. The ambition is done. And I still do not know who I am.',5200),4200);}}catch(e){}
   save();
 }
 function brain(dt){
@@ -1465,7 +1485,7 @@ function brain(dt){
   }else if(V.state==='will'){
     if(V.timer<=0){completeWill();}
   }else if(V.state==='watch'){
-    if(V.timer<=0){finishBuild();V.state='cheer';V.timer=2;}
+    if(V.timer<=0){V.ceremonyT=0;finishBuild();V.state='cheer';V.timer=V.ceremonyT?6:2;}
   }else if(V.state==='cheer'){
     if(V.timer<=0){V.state='think';V.timer=rand(.6,1.4);}
   }
@@ -1525,6 +1545,8 @@ function tastesHtml(){
 }
 function talkHtml(){return true?'<form class="talk" id="talkForm"><input id="talkIn" maxlength="160" placeholder="Say something to Vane" aria-label="Say something to Vane"><button>Send</button></form>':'';}
 function ago(ts){const m=Math.max(0,Math.round((Date.now()-ts)/60000));if(m<2)return 'just now';if(m<90)return m+' min ago';const h=Math.round(m/60);if(h<36)return h+' hr ago';return Math.round(h/24)+' days ago';}
+setInterval(()=>{const el=document.getElementById('agenda');if(!el||!started)return;const L=SAVE.life,a=L&&L.ambition;
+  el.textContent=a?'Wants: '+a.text+' ('+Math.round((a.progress||0)*100)+'%)':'';},1500);
 function mindHtml(){
   const L=SAVE.life;if(!L)return '<h2>His mind</h2><p class="hint">He is still waking up.</p>';
   const a=L.ambition,pr=Math.round(((a&&a.progress)||0)*100),fx=Math.round((SAVE.fix||0)*100);

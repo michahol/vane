@@ -55,3 +55,6 @@ Or connect the GitHub repo in Cloudflare: Workers & Pages > Create > Import a re
 ## He lives while you are away
 `public/life.js` is Vane's offline life: moods, a current ambition (raise three towers, build a theatre and club, put up a statue, remember who he was...), thoughts, flashes of memory, and buildings he decides to put up or tear down. The Worker runs it hourly (cron trigger in `wrangler.jsonc`) and catches it up on any request, so with the KV namespace attached the city really changes while nobody is watching, for everyone. Open **His mind** (or just come back after a while) to see his mood, what he wants, and what he did. Without KV it catches up inside your own browser from the last time you were there.
 Only about 144 KV writes a day are used, well inside the free tier.
+
+## Projects, not wandering
+When Vane decides to build he now runs a visible project: he walks to the lot, surveys it, sketches plans, phones his contractor, wills the building up, then holds a ribbon cutting where the pedestrians gather, there are fireworks and applause, and he gives a speech naming the new building. His current ambition (shown under the status line) biases what he chooses to build, and finishing one triggers the next. The "self" ambition makes him go looking for clues about who he was instead.

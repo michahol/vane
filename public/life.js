@@ -105,7 +105,7 @@
     let span = clamp(now - L.lastTick, 0, 36 * 3600 * 1000);
     let n = Math.min(max, Math.floor(span / gap));
     const out = [];
-    if (!L.ambition) chooseAmbition(L, S.built, L.lastTick || now);
+    refresh(S, now);
     for (let i = 1; i <= n; i++) {
       const ts = L.lastTick + i * (span / n);
       if (Math.random() < .25) L.mood = pick(MOODS);
@@ -142,6 +142,21 @@
     return out;
   }
   const cap = (s) => s[0].toUpperCase() + s.slice(1);
-  const api = { advance, fresh, MOODS };
+  /* Notice finished ambitions (including ones finished by a visitor's live session) and pick the next one. */
+  function refresh(S, now) {
+    if (!S.life) return [];
+    const L = S.life, out = []; now = now || Date.now();
+    if (!L.ambition) chooseAmbition(L, S.built || [], now);
+    const a = AMBS.find((x) => x.id === L.ambition.id);
+    if (a && a.need && done(a, have(S.built))) {
+      L.stats.goals++; L.fix = clamp(L.fix + .08, 0, 1);
+      const e = { ts: now, k: 'goal', t: 'Achieved his ambition: ' + a.text.toLowerCase() + '. It did not tell him who he was.' };
+      L.log.unshift(e); out.push(e); chooseAmbition(L, S.built, now);
+    }
+    L.ambition.progress = progress(L, S.built || []);
+    return out;
+  }
+  const needs = (id) => { const a = AMBS.find((x) => x.id === id); return a && a.need ? a.need : null; };
+  const api = { advance, fresh, refresh, needs, MOODS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.VaneLife = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
