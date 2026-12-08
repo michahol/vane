@@ -59,7 +59,7 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--amber);outline-
 </header>
 
 <style>
-#bubble{position:absolute;left:0;top:0;max-width:240px;padding:9px 12px 10px;background:var(--paper);color:#1a1230;font-size:14px;line-height:1.3;font-weight:600;border:2px solid #1a1230;outline:1px solid var(--amber);outline-offset:2px;border-radius:2px;pointer-events:none;opacity:0;transition:opacity .35s;transform:translate(-50%,-100%);z-index:3}
+#bubble{position:absolute;left:0;top:0;max-width:240px;padding:9px 12px 10px;background:var(--paper);color:#1a1230;font-size:14px;line-height:1.3;font-weight:600;border:2px solid #1a1230;outline:1px solid var(--amber);outline-offset:2px;border-radius:2px;pointer-events:auto;cursor:pointer;opacity:0;transition:opacity .35s;transform:translate(-50%,-100%);z-index:3}
 #bubble.on{opacity:1}
 #bubble::after{content:"";position:absolute;left:50%;bottom:-9px;width:12px;height:12px;background:var(--paper);border-right:2px solid #1a1230;border-bottom:2px solid #1a1230;transform:translateX(-50%) rotate(45deg)}
 </style>
@@ -733,20 +733,38 @@ async function kokSpeak(text,tok){
   }catch(e){kokState='failed';}
   kokBusy=false;
 }
+let bsTok=0;
+function browserSpeak(text,tok){
+  if(!('speechSynthesis' in window))return false;
+  const synth=speechSynthesis;
+  try{synth.cancel();}catch(e){}
+  /* Chrome drops speech queued in the same tick as cancel(), so wait a beat; skip if a newer line has arrived */
+  setTimeout(()=>{
+    if(tok!==spkTok||!voiceOn)return;
+    try{
+      if(!voice)pickVoice();
+      const u=new SpeechSynthesisUtterance(text);if(voice){u.voice=voice;u.lang=voice.lang;}else u.lang='en-US';
+      u.rate=.93+Math.random()*.04;u.pitch=.92+Math.random()*.05;u.volume=1;
+      synth.resume();synth.speak(u);
+    }catch(e){}
+  },90);
+  return true;
+}
 function speak(text){
   V.speakT=Math.max(1.6,text.length*.085);
   if(!voiceOn)return;
   text=polish(text);const tok=++spkTok;stopVoice();
   if(kokState==='ready'){kokSpeak(text,tok);return;}
-  if(kokState==='loading'||kokState==='idle')return;
-  if(!('speechSynthesis' in window))return;
-  try{
-    const u=new SpeechSynthesisUtterance(text);if(voice)u.voice=voice;u.lang=voice?voice.lang:'en-US';
-    u.rate=.92+Math.random()*.05;u.pitch=.9+Math.random()*.06;u.volume=1;speechSynthesis.speak(u);
-  }catch(e){}
+  browserSpeak(text,tok);   /* works immediately; upgrades to the neural voice once it has downloaded */
 }
-loadKokoro();
-document.addEventListener('pointerdown',()=>ensureVC(),{once:true});
+/* read any text on request: tap a line in the Mind or Diary panel, or any speech bubble */
+function readAloud(text){text=String(text||'').replace(/\s+/g,' ').trim().slice(0,260);if(!text||!voiceOn)return;speak(text);}
+document.addEventListener('click',e=>{
+  const li=e.target.closest&&e.target.closest('#sheet li, #sheet p, #sheet b, #bubble');
+  if(li&&!e.target.closest('button,input,form'))readAloud(li.textContent.replace(/^\s*(just now|\d+ (min|hr|days?) ago)/i,''));
+});
+/* some browsers only allow speech after a first tap: unlock it silently */
+document.addEventListener('pointerdown',()=>{try{if('speechSynthesis' in window){const u=new SpeechSynthesisUtterance(' ');u.volume=0;speechSynthesis.speak(u);}}catch(e){}},{once:true});
 $('#sndBtn').addEventListener('click',e=>{soundOn=!soundOn;e.currentTarget.setAttribute('aria-pressed',String(soundOn));applySound();});
 $('#voiBtn').addEventListener('click',e=>{voiceOn=!voiceOn;e.currentTarget.setAttribute('aria-pressed',String(voiceOn));if(!voiceOn){stopVoice();}else{loadKokoro();}});
 
