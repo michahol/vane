@@ -660,43 +660,85 @@ function startJazz(){
 function pickVoice(){
   try{
     const vs=speechSynthesis.getVoices(),en=vs.filter(v=>/^en[-_](US|GB|AU|CA)/i.test(v.lang)||/^en$/i.test(v.lang));
-    /* rank: natural/neural male voices first, older/gravelly-sounding names, US before others, female names last */
     const score=v=>{const n=v.name;let sc=0;
       if(/Natural|Neural|Online|Premium|Enhanced/i.test(n))sc+=40;
-      if(/Guy|Davis|Christopher|Eric|Roger|Steffan|Tony|Brian|Andrew|Ryan|Aaron|Evan|Nathan|Tom|Alex|Fred|Daniel|David|Mark|James|Lee|Reed|Rocko|Eddy|Grandpa|Bruce|Ralph/i.test(n))sc+=30;
+      if(/Guy|Davis|Christopher|Eric|Roger|Steffan|Tony|Brian|Andrew|Ryan|Aaron|Evan|Nathan|Tom|Alex|Fred|Daniel|David|Mark|James|Lee|Reed|Rocko|Eddy|Bruce|Ralph/i.test(n))sc+=30;
       if(/Samantha|Zira|Aria|Jenny|Michelle|Ava|Allison|Susan|Karen|Moira|Victoria|Joanna|Salli|Kendra|Female|Siri/i.test(n))sc-=60;
-      if(/^en[-_]US/i.test(v.lang))sc+=15;
-      if(/Google/i.test(n))sc-=10;
-      if(v.localService===false&&/Google/i.test(n)===false)sc+=3;
-      return sc;};
+      if(/^en[-_]US/i.test(v.lang))sc+=15;if(/Google/i.test(n))sc-=10;return sc;};
     voice=en.slice().sort((x,y)=>score(y)-score(x))[0]||vs.find(v=>/^en/i.test(v.lang))||null;
   }catch(e){}
 }
 if('speechSynthesis' in window){pickVoice();speechSynthesis.onvoiceschanged=pickVoice;}
-/* older New York cadence: contractions, drawn-out pauses, gruff low pitch but not so low it turns robotic */
-function nyify(t){
-  return t.replace(/\bgoing to\b/gi,'gonna').replace(/\bwant to\b/gi,'wanna').replace(/\byou\b/g,'ya').replace(/\bYou\b/g,'Ya')
-    .replace(/\.\.\./g,', ... ').replace(/([.!?])\s+/g,'$1  ').replace(/\bIt's\b/g,"It's, ").replace(/\bHey\b/g,'Hey,');
+/* register: educated, warm, a touch of old money. Turns any leftover slang into plain good English. */
+function polish(t){
+  t=t.replace(/\bI ain't done nothin'/gi,"I haven't done anything").replace(/\bI ain't even\b/gi,"I haven't even").replace(/\bain't it\b/gi,"isn't it").replace(/\bain't\b/gi,"isn't")
+    .replace(/\b(That|It) don't\b/g,"$1 doesn't").replace(/\bdon't ring\b/g,"doesn't ring")
+    .replace(/Whaddaya/g,'What do you').replace(/whaddaya/g,'what do you').replace(/Whaddya/g,'What do you').replace(/Where ya been/gi,'Where have you been').replace(/\bStill got that\b/g,'I still have that')
+    .replace(/\ball I got\b/gi,'all I have').replace(/\bya got\b/gi,"you've got").replace(/\bdo ya know\b/gi,'do you know').replace(/\bya know\b/gi,'you know')
+    .replace(/\bLemme\b/g,'Let me').replace(/\blemme\b/g,'let me').replace(/\bGimme\b/g,'Give me').replace(/\bgimme\b/g,'give me')
+    .replace(/\bI gotta\b/g,'I must').replace(/\bGotta\b/g,'I must').replace(/\bgotta\b/g,'must').replace(/\bwanna\b/g,'want to').replace(/\bgonna\b/g,'going to').replace(/\bkinda\b/g,'rather')
+    .replace(/,\s*(pal|kid|brother)\b/gi,', my friend').replace(/Hey, kid/g,'Hey, young man').replace(/\bfella\b/g,'gentleman').replace(/\b(pal)\b/g,'friend')
+    .replace(/\bya\b/g,'you').replace(/\bYa\b/g,'You').replace(/\bThank you, thank you\b/g,'Thank you, thank you')
+    .replace(/\bsomethin'/gi,m=>m[0]==='S'?'Something':'something').replace(/\bnothin'/gi,m=>m[0]==='N'?'Nothing':'nothing').replace(/\banythin'/gi,'anything')
+    .replace(/\b([A-Za-z]{3,})in'(?=[^A-Za-z]|$)/g,'$1ing').replace(/\s'em\b/g,' them').replace(/'em\b/g,'them').replace(/\bof 'em\b/g,'of them');
+  return t.replace(/(^|[.!?]\s+)([a-z])/g,(m,a,b)=>a+b.toUpperCase());
+}
+/* ---- neural voice, runs on the visitor's own device (Kokoro via WebAssembly). No servers, no credits. ---- */
+let kok=null,kokState='idle',vc=null,vsrc=null,spkTok=0,kokBusy=false,kokPend=null;
+const KOK_VOICE='am_michael',KOK_SPEED=.93;
+function stopVoice(){try{speechSynthesis.cancel();}catch(e){}try{if(vsrc){vsrc.onended=null;vsrc.stop();vsrc=null;}}catch(e){}}
+async function loadKokoro(){
+  if(kokState!=='idle'||!voiceOn)return;kokState='loading';
+  try{
+    const AC2=window.AudioContext||window.webkitAudioContext;vc=new AC2();if(vc.resume)vc.resume();
+    bubbleEl.textContent='Clearing my throat... (loading my voice, one time only)';bubbleEl.classList.add('on');
+    const mod=await import('https://esm.sh/kokoro-js@1.2.1');
+    kok=await mod.KokoroTTS.from_pretrained('onnx-community/Kokoro-82M-v1.0-ONNX',{dtype:'q8',device:'wasm'});
+    kokState='ready';bubbleEl.classList.remove('on');
+  }catch(e){kokState='failed';try{bubbleEl.classList.remove('on');}catch(x){}}
+}
+function playAudio(a){
+  if(!vc)return;try{if(vc.state==='suspended')vc.resume();}catch(e){}
+  const buf=vc.createBuffer(1,a.audio.length,a.sampling_rate);buf.copyToChannel(a.audio,0);
+  const src=vc.createBufferSource(),g=vc.createGain();g.gain.value=1.15;src.buffer=buf;src.connect(g);g.connect(vc.destination);
+  if(vsrc){try{vsrc.onended=null;vsrc.stop();}catch(e){}}
+  vsrc=src;src.start();V.speakT=buf.duration+.25;
+}
+async function kokSpeak(text,tok){
+  if(kokBusy){kokPend={text,tok};return;}
+  kokBusy=true;
+  try{
+    let job={text,tok};
+    while(job){
+      const a=await kok.generate(job.text,{voice:KOK_VOICE,speed:KOK_SPEED});
+      const nxt=kokPend;kokPend=null;
+      if(!nxt&&job.tok===spkTok&&voiceOn)playAudio(a);
+      job=nxt;
+    }
+  }catch(e){kokState='failed';}
+  kokBusy=false;
 }
 function speak(text){
   V.speakT=Math.max(1.6,text.length*.085);
-  if(!voiceOn||!('speechSynthesis' in window))return;
+  if(!voiceOn)return;
+  text=polish(text);const tok=++spkTok;stopVoice();
+  if(kokState==='ready'){kokSpeak(text,tok);return;}
+  if(!('speechSynthesis' in window))return;
   try{
-    speechSynthesis.cancel();
-    const u=new SpeechSynthesisUtterance(nyify(text));if(voice)u.voice=voice;u.lang=voice?voice.lang:'en-US';
-    u.rate=.9+Math.random()*.06;u.pitch=.86+Math.random()*.08;u.volume=1;
-    speechSynthesis.speak(u);
+    const u=new SpeechSynthesisUtterance(text);if(voice)u.voice=voice;u.lang=voice?voice.lang:'en-US';
+    u.rate=.92+Math.random()*.05;u.pitch=.9+Math.random()*.06;u.volume=1;speechSynthesis.speak(u);
   }catch(e){}
 }
+document.addEventListener('pointerdown',()=>loadKokoro(),{once:true});
 $('#sndBtn').addEventListener('click',e=>{soundOn=!soundOn;e.currentTarget.setAttribute('aria-pressed',String(soundOn));applySound();});
-$('#voiBtn').addEventListener('click',e=>{voiceOn=!voiceOn;e.currentTarget.setAttribute('aria-pressed',String(voiceOn));if(!voiceOn){try{speechSynthesis.cancel();}catch(x){}}});
+$('#voiBtn').addEventListener('click',e=>{voiceOn=!voiceOn;e.currentTarget.setAttribute('aria-pressed',String(voiceOn));if(!voiceOn){stopVoice();}else loadKokoro();});
 
 /* ---------- diary, bubble, status ---------- */
 let clockMin=23*60+40;
 const clockStr=()=>{const m=Math.floor(clockMin)%1440,h=Math.floor(m/60),mm=m%60,ap=h>=12?'PM':'AM',h12=h%12||12;return h12+':'+String(mm).padStart(2,'0')+' '+ap;};
 function note(text,code){const e={id:Date.now().toString(36)+Math.random().toString(36).slice(2,5),ts:Date.now(),t:clockStr(),text:String(text).slice(0,240),code:code||''};SAVE.diary.unshift(e);SAVE.diary=SAVE.diary.slice(0,60);pendingDiary.push(e);save();if(sheetMode==='diary')renderSheet();}
 let bubbleTO=0;
-function say(text,ms){speak(text);bubbleEl.textContent=text;bubbleEl.classList.add('on');clearTimeout(bubbleTO);bubbleTO=setTimeout(()=>bubbleEl.classList.remove('on'),ms||4300);}
+function say(text,ms){text=polish(text);speak(text);bubbleEl.textContent=text;bubbleEl.classList.add('on');clearTimeout(bubbleTO);bubbleTO=setTimeout(()=>bubbleEl.classList.remove('on'),ms||4300);}
 const setStatus=t=>{statusEl.textContent=t;};
 const dEl=$('#drives');
 dEl.innerHTML=DN.map(n=>'<div class="drv"><span>'+n+'</span><i><b></b></i></div>').join('');
@@ -905,7 +947,7 @@ const STOP=new Set('the a an and or but is are was were to of in on at for with 
 function talk(text){
   text=String(text).trim().slice(0,160);if(!text)return;
   V.reactT=1.4;if(identityTalk(text.toLowerCase()))return;
-  const who=SAVE.name||'pal',words=text.toLowerCase().split(/[^a-z']+/).filter(Boolean);
+  const who=SAVE.name||'friend',words=text.toLowerCase().split(/[^a-z']+/).filter(Boolean);
   let sent=0;words.forEach(w=>{if(POS.includes(w))sent++;if(NEG.includes(w))sent--;});
   let hit=null,hw=null,via=false;
   words.forEach(w=>{
@@ -1237,6 +1279,83 @@ def('theatre_visit',()=>hasB('theatre')?2:0,'Looking at the theatre',()=>{const 
 def('park_wish',()=>hasB('park')?2:0,'Making a wish at the fountain',()=>{const l=lotOf('park');if(!l)return null;return[GO({lot:l}),ST('throw',4,'One coin. One wish. Make it count.',{prop:'coin',fx:()=>{setTimeout(()=>{holdProp(null);const c=new THREE.Mesh(new THREE.CylinderGeometry(.05,.05,.01,10),new THREE.MeshBasicMaterial({color:0xffc640}));c.position.set(V.pos.x,1.8,V.pos.z);scene.add(c);let t=0;const x0=V.pos.x,z0=V.pos.z,x1=l.cx,z1=l.cz;anims.push({upd(dt){t+=dt;const k=Math.min(1,t/1.2);c.position.set(x0+(x1-x0)*k,1.8+Math.sin(Math.PI*k)*7-1.4*k,z0+(z1-z0)*k);c.rotation.x+=dt*10;if(k>=1){scene.remove(c);burst(x1,.8,z1,30,[0x7fd8ff,0xcff0ff],4,1.2);SFX.ting();return true;}return false;}});},1500);}}),ST('pointup',4,'I wished for my name. ...Nothin\'. Wish was too big.',{fix:.04})];});
 def('tower_gaze',()=>hasB('tower')?1.6:0,'Looking up at his tower',()=>{const l=lotOf('tower');if(!l)return null;return[GO({lot:l}),ST('lookup',6,pick(['Built that. Or did I? Did I build that?','Is my name on it? Can\'t see from here.'])),ST('salute',3,'Good tower. Solid tower.')];});
 def('airship_wave',()=>airship?1.6:0,'Waving at his airship',()=>[GO({street:true}),ST('wave',6,pick(['HEY! TAKE ME WITH YA!','Fly it home, boys! Wherever home is!']))]);
+/* ---------- scene generator: mood x beat x line x slot x place, composed fresh every time ---------- */
+const THING=['that streetlamp','the old clock above the bank','a passing cab','the river wind','a stray pigeon','the skyline','a neon sign','my own reflection','that fire escape','the moon','a lit window','this pavement','the subway grate','a brass doorknob','a cornerstone','a marble lobby','an elevator bell','a revolving door','the stock ticker','a gold fountain pen','a leather armchair','a ribbon of steam','the avenue','a theatre marquee','a distant church bell','a saxophone somewhere','a spinning coin','a fresh blueprint','a mahogany desk','a crystal chandelier','a stained awning','a brass railing','a ferry horn','a rooftop water tower','a taxi meter','a hat in the gutter','a limestone cornice','a bronze plaque'];
+const WHOM=['my secretary','my driver','my attorney','my tailor','the board','my architect','an old rival','a banker','the mayor','a doorman','my accountant','a society reporter','my business partner','a famous widow','a young engineer'];
+const NUMS=['three','seven','nine','twelve','forty','eighty-one','a hundred','two thousand'];
+const HOURS=['half past ten','nearly midnight','just after one','a quarter to two','the small hours'];
+const cap=s=>s[0].toUpperCase()+s.slice(1);
+const fill=t=>t.replace(/\{thing\}/g,()=>pick(THING)).replace(/\{Thing\}/g,()=>cap(pick(THING))).replace(/\{whom\}/g,()=>pick(WHOM)).replace(/\{num\}/g,()=>pick(NUMS)).replace(/\{hour\}/g,()=>pick(HOURS)).replace(/\{name\}/g,()=>SAVE.name||'my friend').replace(/\{builds\}/g,()=>String(Math.max(1,SAVE.built.length||1)));
+const BEATS={
+ proud:[
+  {p:'point',t:['Look at {thing}. I would have commissioned something grander, but it will do.','There is a certain dignity to {thing}. I approve.','{Thing}. Every great city needs one. I believe I once owned two.']},
+  {p:'hips',t:['I could buy this entire block. I am nearly certain of it.','A man should stand like he owns the street. Tonight I will assume I do.','Some men walk. I arrive.']},
+  {p:'salute',t:['To {thing}, and to everything that built it.','Well done, {thing}. Carry on.','A salute to {whom}, wherever they are.']},
+  {p:'tie',t:['One does not meet the city without a straight tie.','The tie stays red. It is the only thing I am sure of.','Presentation is half of any transaction.']},
+  {p:'lookup',t:['Ninety floors, easily. I would have broken ground by spring.','Look how the light sits on {thing}. That is real estate.','Every tower begins as a rumour. I have started a few.']},
+  {p:'bow',t:['Thank you, thank you. Please, be seated.','A small bow. The city has earned it.','To {whom}, with my compliments.']}],
+ sad:[
+  {p:'stare',t:['{Thing} reminds me of something. It slips away every time.','I was somebody who mattered. Why does it feel like a rumour?','There was a name on my office door. I can see the gold leaf, not the letters.']},
+  {p:'cry',t:['I miss something enormous, and I cannot say what it was.','Forgive me. A man is allowed a moment, even a man like me.','I had everything. I am almost sure I had everything.']},
+  {p:'sit',t:['Sit down, Vane. Let the city go by for a while.','I have no one to call. What does that say about the person I was?','Even {thing} seems to know more about me than I do.']},
+  {p:'lean',t:['Some nights the city leans on me instead.','I remember a warm room and a long table. Nobody at it has a face.','I stood in a lobby like this once. People stood when I entered.']},
+  {p:'shrug',t:['Perhaps I was nobody. No. That cannot be right.','If I cannot remember it, did I truly own it?','I will find out. Eventually. These things come back.']}],
+ silly:[
+  {p:'dance',t:['Nobody is watching, so I shall dance. A little.','The city has rhythm, and I have shoes.','A waltz for {thing}. It never asks for anything in return.']},
+  {p:'juggle',t:['Three coins, all imaginary. I never drop an imaginary coin.','I used to juggle figures. These are smaller, but they do not sue.']},
+  {p:'box',t:['Right hook, left hook. I would have been a contender in another life.','The secret to boxing is footwork. The secret to business is also footwork.']},
+  {p:'conduct',t:['Strings softer, please. The brass is showing off.','I hear a full orchestra in {thing}. Nobody else seems to.','And a one, and a two. The city is my orchestra tonight.']},
+  {p:'laugh',t:['I just remembered a joke. It is gone, but the laugh stayed.','Ha. I told {whom} that once, and they laughed for a week.','Forgive me. {Thing} struck me as terribly funny.']},
+  {p:'tiptoe',t:['Quietly now. One never knows who is listening.','I am sneaking up on a memory. It is a nervous animal.']}],
+ angry:[
+  {p:'rage',t:['This city owes me an explanation, and {thing} owes me an apology.','Who authorised this? Somebody will answer for it.','I demand to speak to the manager of the entire night.']},
+  {p:'fist',t:['I built things bigger than this. I will prove it.','Somebody took something from me. I intend to find out who.','An outrage. A minor one, but an outrage.']},
+  {p:'hail',t:['Taxi! Do you not know who I am? No. Neither do I. Taxi!','Stop for me, please. I have a meeting. Somewhere. With someone.']},
+  {p:'wheeze',t:['I am fine. It is the stairs. The stairs are the enemy.','A gentleman does not run. A gentleman walks quickly and complains.']},
+  {p:'kick',t:['That was for {thing}.','Goodness. That was petty. I feel marginally better.']}],
+ curious:[
+  {p:'bend',t:['What have we here? Something shiny, or something useful.','Hm. A clue, or litter. At my age, one cannot always tell.','Someone has dropped {thing}. Stranger things have started empires.']},
+  {p:'smell',t:['Coffee, rain and ambition. This city smells like opportunity.','There it is again. A scent I almost know.']},
+  {p:'knock',t:['Hello? Anyone home? I come with excellent intentions.','I will just see whether {thing} answers.']},
+  {p:'read',t:['Fascinating. I am almost certainly mentioned somewhere in here.','Page six always has the best gossip. Somebody has been busy.'],pr:'paper'},
+  {p:'watch',t:['{hour}. Either I am late or the world is early.','Time is the only asset nobody can repossess. I would know.']},
+  {p:'write',t:['A note to myself. Remember to remember.','Item one: find out who I am. Item two: lunch.']}],
+ scheming:[
+  {p:'pockets',t:['If I buy that corner, and that one, the avenue is mine by spring.','There is a deal in this somewhere. I can smell the paperwork.','Buy low, build high, never explain.']},
+  {p:'phone',t:['Get me {whom}. No, not that one. The other one. You know who.','Tell the board I will be a little late. Perhaps a decade.','Hello? Hello. It is me. Obviously it is me.'],pr:'phone'},
+  {p:'point',t:['Imagine a tower right there. Gold at the top, naturally.','That lot is wasted on {thing}. I could do something with it.']},
+  {p:'throw',t:['Heads, I build. Tails, I build bigger.','One coin, one wish, one very ambitious skyline.'],pr:'coin'},
+  {p:'stare',t:['Nobody would suspect a man in a blue suit. That is the beauty of it.','I am thinking about something large. I will tell you when it has walls.']}],
+ nostalgic:[
+  {p:'sip',t:['A coffee and a long evening. I think I did this once with {whom}.','Bitter, hot, and honest. Much like the best deals.'],pr:'cup'},
+  {p:'smell',t:['Flowers. Somebody once received flowers from me every Friday.','I remember a garden. Or a very expensive lobby.'],pr:'flowers'},
+  {p:'sit',t:['This is how one looks at a city: slowly, and with a little regret.','I used to have a window like this, forty floors up.']},
+  {p:'eat',t:['This tastes like a memory. Possibly mustard.','Simple food is the only honest kind. I told {whom} so once.'],pr:'hotdog'},
+  {p:'lookup',t:['Somewhere up there is a window that used to be mine.','I would give a great deal for one more look at my old skyline.']}]
+};
+const MOODS=Object.keys(BEATS);
+const CLOSERS=['Well. On with the evening.','Right. Where was I?','That will do for now.','The city waits for no one, least of all me.','Onward, Vane.','And now, something productive.','Enough of that. There is a city to run.','I feel better. A little.','Perhaps tomorrow I shall remember. Perhaps.','Good. Good. Moving along.','Yes. Quite. Let us continue.','I should write that down. I will not.'];
+const OPENERS=['Now then.','Let us see.','Ah.','One moment.','Hm.','Splendid.','Well, well.','Allow me.','Curious.','Yes?'];
+const PLACE_KINDS=[
+ {k:'street',w:6,go:()=>({street:true}),name:'the avenue'},
+ {k:'win',w:1.4,go:()=>({win:true}),name:'a lit window'},
+ {k:'news',w:1,f:['news'],name:'the newsstand'},{k:'hotdog',w:1,f:['hotdog'],name:'the hot dog cart'},{k:'bench',w:1.2,f:['bench'],seat:true,name:'a bench'},
+ {k:'mail',w:.6,f:['mail'],name:'a mailbox'},{k:'phone',w:.8,f:['phone'],seat:true,name:'the phone booth'},{k:'hydrant',w:.6,f:['hydrant'],name:'a hydrant'},
+ {k:'trash',w:.6,f:['trash'],name:'a trash can'},{k:'shine',w:.6,f:['shine'],seat:true,name:'the shoe shine'},{k:'flowers',w:.7,f:['flowers'],name:'the flower stall'},{k:'steam',w:.6,f:['steam'],seat:true,name:'the steam vent'}
+];
+def('gen',46,'Doing something improvised',()=>{
+  const bag=PLACE_KINDS.map(p=>({p,w:p.w})),tot=bag.reduce((s,x)=>s+x.w,0);let r=Math.random()*tot,place=bag[0].p;for(const x of bag){r-=x.w;if(r<=0){place=x.p;break;}}
+  let go;if(place.f){const f=furnNear(place.f,4);go=f?GO({furn:f,seat:place.seat}):GO({street:true});}else go=GO(place.go());
+  const mood=pick(MOODS),pool=BEATS[mood],n=2+Math.floor(Math.random()*3),used=[],steps=[go];
+  const shift=Math.random()<.35?pick(MOODS):null;
+  for(let i=0;i<n;i++){
+    const src=(shift&&i===n-1)?BEATS[shift]:pool;let b,g=0;do{b=pick(src);g++;}while(used.includes(b)&&g<8);used.push(b);
+    const line=(i===0&&Math.random()<.35?pick(OPENERS)+' ':'')+fill(pick(b.t));
+    steps.push(ST(b.p,4+Math.random()*3,line,{prop:b.pr||null,fix:mood==='sad'?.04:mood==='silly'?-.04:.01}));
+  }
+  if(Math.random()<.5)steps.push(ST('hips',2.2,pick(CLOSERS),{prop:null}));
+  return steps;
+});
 const pickActivity=()=>{
   const ctx={};const pool=A.map(a=>({a,w:(typeof a.wt==='function'?a.wt(ctx):a.wt)*(V.hist.includes(a.id)?.1:1)})).filter(x=>x.w>0);
   let r=Math.random()*pool.reduce((s,x)=>s+x.w,0);for(const x of pool){r-=x.w;if(r<=0)return x.a;}return pool[0].a;
@@ -1246,7 +1365,7 @@ function chooseNext(){
   if(due&&WANTS.some(feasible)){V.actCount=0;V.nextBuildAt=3+Math.floor(Math.random()*4);decide();return;}
   for(let k=0;k<10;k++){
     const a=pickActivity(),steps=a.build();
-    if(steps&&steps.length){V.actCount=(V.actCount||0)+1;V.hist.push(a.id);if(V.hist.length>10)V.hist.shift();if(Math.random()<.3)note(a.label+'.');runSteps(steps,a.label);return;}
+    if(steps&&steps.length){V.actCount=(V.actCount||0)+1;if(a.id!=='gen')V.hist.push(a.id);if(V.hist.length>10)V.hist.shift();if(Math.random()<.3)note(a.label+'.');runSteps(steps,a.label);return;}
   }
   V.timer=1.5;
 }
@@ -1268,7 +1387,7 @@ function act(w){
   }else{V.lot=null;startWill(w,null);}
 }
 function react(kind,p){
-  const who=SAVE.name||'pal';let line='';
+  const who=SAVE.name||'friend';let line='';
   if(kind==='gift'){
     const O=p.O,pp=person();pp.gifts[p.key]=(pp.gifts[p.key]||0)+1;V.lastGift={label:O.label,t:Date.now()};
     line=(pp.gifts[p.key]>=3&&Math.random()<.7)?'Another '+O.label.toLowerCase()+'? Ya spoilin\' me, '+who+'.':O.line;
