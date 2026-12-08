@@ -1,0 +1,13 @@
+{
+  "name": "vane",
+  "main": "src/worker.js",
+  "compatibility_date": "2025-01-01",
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*"]
+  }
+  // OPTIONAL shared world. Run: npx wrangler kv namespace create VANE_KV
+  // then add:  "kv_namespaces": [{ "binding": "VANE_KV", "id": "<id>" }]
+  // Without it the game saves per-browser in localStorage.
+}
