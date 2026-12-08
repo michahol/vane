@@ -694,18 +694,25 @@ function polish(t){
 let kok=null,kokState='idle',vc=null,vsrc=null,spkTok=0,kokBusy=false,kokPend=null;
 const KOK_VOICE='am_michael',KOK_SPEED=.93;
 function stopVoice(){try{speechSynthesis.cancel();}catch(e){}try{if(vsrc){vsrc.onended=null;vsrc.stop();vsrc=null;}}catch(e){}}
+const voiBtnEl=()=>document.getElementById('voiBtn');
+function voiceLabel(t){try{const b=voiBtnEl();if(b)b.textContent=t;}catch(e){}}
+function ensureVC(){if(vc)return;try{const AC2=window.AudioContext||window.webkitAudioContext;vc=new AC2();}catch(e){}if(vc&&vc.resume)vc.resume();}
+/* The model starts downloading as soon as the page opens, so he is usually ready by the time you press Enter. */
 async function loadKokoro(){
-  if(kokState!=='idle'||!voiceOn)return;kokState='loading';
-  try{
-    const AC2=window.AudioContext||window.webkitAudioContext;vc=new AC2();if(vc.resume)vc.resume();
-    bubbleEl.textContent='Clearing my throat... (loading my voice, one time only)';bubbleEl.classList.add('on');
-    const mod=await import('https://esm.sh/kokoro-js@1.2.1');
-    kok=await mod.KokoroTTS.from_pretrained('onnx-community/Kokoro-82M-v1.0-ONNX',{dtype:'q8',device:'wasm'});
-    kokState='ready';bubbleEl.classList.remove('on');
-  }catch(e){kokState='failed';try{bubbleEl.classList.remove('on');}catch(x){}}
+  if(kokState!=='idle')return;kokState='loading';voiceLabel('Voice 0%');
+  const srcs=['https://esm.sh/kokoro-js@1.2.1','https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/+esm'];
+  let lastErr=null;
+  for(const u of srcs){
+    try{
+      const mod=await import(u);
+      kok=await mod.KokoroTTS.from_pretrained('onnx-community/Kokoro-82M-v1.0-ONNX',{dtype:'q8',device:'wasm',progress_callback:p=>{if(p&&p.status==='progress'&&typeof p.progress==='number')voiceLabel('Voice '+Math.round(p.progress)+'%');}});
+      kokState='ready';voiceLabel('Voice');return;
+    }catch(e){lastErr=e;}
+  }
+  kokState='failed';voiceLabel('Voice (basic)');try{console.warn('Neural voice unavailable, using browser voice:',lastErr);}catch(x){}
 }
 function playAudio(a){
-  if(!vc)return;try{if(vc.state==='suspended')vc.resume();}catch(e){}
+  ensureVC();if(!vc)return;try{if(vc.state==='suspended')vc.resume();}catch(e){}
   const buf=vc.createBuffer(1,a.audio.length,a.sampling_rate);buf.copyToChannel(a.audio,0);
   const src=vc.createBufferSource(),g=vc.createGain();g.gain.value=1.15;src.buffer=buf;src.connect(g);g.connect(vc.destination);
   if(vsrc){try{vsrc.onended=null;vsrc.stop();}catch(e){}}
@@ -730,15 +737,17 @@ function speak(text){
   if(!voiceOn)return;
   text=polish(text);const tok=++spkTok;stopVoice();
   if(kokState==='ready'){kokSpeak(text,tok);return;}
+  if(kokState==='loading'||kokState==='idle')return;
   if(!('speechSynthesis' in window))return;
   try{
     const u=new SpeechSynthesisUtterance(text);if(voice)u.voice=voice;u.lang=voice?voice.lang:'en-US';
     u.rate=.92+Math.random()*.05;u.pitch=.9+Math.random()*.06;u.volume=1;speechSynthesis.speak(u);
   }catch(e){}
 }
-document.addEventListener('pointerdown',()=>loadKokoro(),{once:true});
+loadKokoro();
+document.addEventListener('pointerdown',()=>ensureVC(),{once:true});
 $('#sndBtn').addEventListener('click',e=>{soundOn=!soundOn;e.currentTarget.setAttribute('aria-pressed',String(soundOn));applySound();});
-$('#voiBtn').addEventListener('click',e=>{voiceOn=!voiceOn;e.currentTarget.setAttribute('aria-pressed',String(voiceOn));if(!voiceOn){stopVoice();}else loadKokoro();});
+$('#voiBtn').addEventListener('click',e=>{voiceOn=!voiceOn;e.currentTarget.setAttribute('aria-pressed',String(voiceOn));if(!voiceOn){stopVoice();}else{loadKokoro();}});
 
 /* ---------- diary, bubble, status ---------- */
 let clockMin=23*60+40;
